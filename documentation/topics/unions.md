@@ -144,11 +144,17 @@ order: an element of another JSON type is dropped, a number the guard refuses is
 
 At `:dual_write` the branch writes the key back:
 
-- an insert through the branch (`insert_through`) puts the supplied keys in the new row's jsonb
-  column, as one object; a NULL column writes no key;
+- an insert through the branch (`insert_through`) leaves the jsonb column to its legacy default,
+  then merges the supplied keys into it, so every other key the default holds stays (a default
+  that is NULL or not an object takes the keys as a new object); a NULL column writes no key, and
+  with none supplied the column keeps its default;
 - an update sets only the keys whose column changed, on the stored object, so every other key
   stays, a concurrent commit to one included; a NULL removes the key. A stored value that is
-  neither NULL nor a JSON object refuses the update, naming the column.
+  neither NULL nor a JSON object refuses the update, naming the column. So does a `list?: true`
+  key whose stored value the column does not read whole: not an array, or an array holding an
+  element the read drops or reads as NULL. Writing the list would erase what the reader never
+  saw. The update locks the legacy row before these checks, so a value committed while it waits
+  is checked, not replaced.
 
 A packed key decodes to its legacy integer, and a uuid that is not a key of the kind fails with
 `not a key of this kind`. A NULL list element has no legacy value to write, so it is refused. On

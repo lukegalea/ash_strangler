@@ -763,7 +763,7 @@ defmodule AshStrangler.Union.Sql do
 
         "    IF NEW.#{q(c.name)} IS DISTINCT FROM OLD.#{q(c.name)} THEN\n      " <>
           refusal(b, :update, reason) <> "\n    END IF;\n"
-      end) <> null_element_guards(b, :update, json) <> object_guards(union, b, json)
+      end) <> null_element_guards(b, :update, json) <> stored_json_guards(union, b, json)
 
     sets =
       Enum.map(writable, fn c ->
@@ -913,20 +913,65 @@ defmodule AshStrangler.Union.Sql do
     end
   end
 
-  # Keys are written into a JSON object or a NULL column. Any other stored value is refused,
-  # never replaced.
-  defp object_guards(union, b, keys) do
-    for key <- keys, into: "" do
-      column = Printer.bare_frame(b.twin).({[], key.from})
+  # Keys are written into a JSON object or a NULL column: any other stored value is refused,
+  # never replaced. So is a list key whose stored value the column does not read whole (not an
+  # array, or an element read as dropped or NULL), so no element the reader never saw is erased.
+  # The legacy row is locked first, so these checks and the UPDATE read the same stored value.
+  defp stored_json_guards(_union, _b, []), do: ""
 
-      "    IF #{changed_sql(key.attribute)} AND EXISTS (SELECT 1 FROM #{Twin.sql_relation(b.twin)} " <>
-        "WHERE #{legacy_match(union, b)} AND jsonb_typeof(#{column}) NOT IN ('object', 'null')) THEN\n      " <>
-        refusal(
-          b,
-          :update,
-          "the legacy column #{key.from} is not a JSON object, so #{key.attribute} cannot be written into it"
-        ) <> "\n    END IF;\n"
-    end
+  defp stored_json_guards(union, b, keys) do
+    frame = Printer.bare_frame(b.twin)
+    match = "FROM #{Twin.sql_relation(b.twin)} WHERE #{legacy_match(union, b)}"
+
+    lock =
+      "    IF #{Enum.map_join(keys, " OR ", &changed_sql(&1.attribute))} THEN\n" <>
+        "      PERFORM 1 #{match} FOR UPDATE;\n    END IF;\n"
+
+    objects =
+      for {from, column_keys} <- json_by_column(keys), into: "" do
+        column = frame.({[], from})
+
+        refusals =
+          Enum.map_join(column_keys, "", fn key ->
+            "      IF #{changed_sql(key.attribute)} THEN\n        " <>
+              refusal(
+                b,
+                :update,
+                "the legacy column #{from} is not a JSON object, so #{key.attribute} cannot be written into it"
+              ) <> "\n      END IF;\n"
+          end)
+
+        changed = Enum.map_join(column_keys, " OR ", &changed_sql(&1.attribute))
+
+        "    IF (#{changed}) AND EXISTS (SELECT 1 #{match} AND " <>
+          "jsonb_typeof(#{column}) NOT IN ('object', 'null')) THEN\n" <>
+          refusals <> "    END IF;\n"
+      end
+
+    lists =
+      for %JsonKey{list?: true} = key <- keys, into: "" do
+        "    IF #{changed_sql(key.attribute)} AND EXISTS (SELECT 1 #{match} AND " <>
+          "#{unread_list_sql(key, frame)}) THEN\n      " <>
+          refusal(
+            b,
+            :update,
+            "key #{key.key} of the legacy column #{key.from} holds a value #{key.attribute} " <>
+              "does not read, so #{key.attribute} cannot be written into it"
+          ) <> "\n    END IF;\n"
+      end
+
+    lock <> objects <> lists
+  end
+
+  # True when the list key's stored value is neither absent nor an array the read keeps whole.
+  defp unread_list_sql(key, frame) do
+    value = "((#{frame.({[], key.from})})::jsonb -> #{Printer.literal(key.key)})"
+    element = ~s("strangler_j"."v")
+
+    "CASE WHEN jsonb_typeof(#{value}) IS NULL OR jsonb_typeof(#{value}) = 'null' THEN false " <>
+      "WHEN jsonb_typeof(#{value}) <> 'array' THEN true " <>
+      ~s[ELSE EXISTS (SELECT 1 FROM jsonb_array_elements(#{value}) AS "strangler_j"("v") ] <>
+      "WHERE (#{json_scalar(key, element)}) IS NULL) END"
   end
 
   defp changed_sql(attribute), do: "NEW.#{q(attribute)} IS DISTINCT FROM OLD.#{q(attribute)}"
