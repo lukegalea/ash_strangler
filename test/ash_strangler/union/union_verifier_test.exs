@@ -495,5 +495,12 @@ defmodule AshStrangler.UnionVerifierTest do
 
       assert :ok = VerifyUnion.verify(probe(read_only).spark_dsl_config())
     end
+
+    test "a map whose expression is a bare reference to the jsonb column is a map of it" do
+      beside = @member <> "\nmap :raw, from: expr(metadata)"
+
+      assert rejection(json_union(beside, "column :member, :uuid\ncolumn :raw, :string")) =~
+               "column :raw is mapped from :metadata, whose keys json_key :member writes"
+    end
   end
 end
