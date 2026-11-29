@@ -493,6 +493,12 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
   behind it (expression, constant, unmapped), a `not_written_back` column, a
   column a `set:` constant claims, a column read from a key-forming legacy
   column, and the key itself.
+- A column the branch reads by an expression (a tenant read through a lookup)
+  has no reverse. To insert one, derive the legacy column from it with
+  `set: [legacy_col: expr(...)]`, an expression over the incoming view row, and
+  name the column in `read_back: [:col]`: the value must be supplied, and the
+  insert is refused unless the new row reads it back. Never write an inverse of
+  the read by hand.
 - A legacy row's update or delete is refused in `:read_from_legacy` (as
   `AshStrangler.Error.BranchWriteRefused`, with the declared reason) and carried
   to the legacy table in `:dual_write`. Give every branch its own key namespace,

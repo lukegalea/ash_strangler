@@ -391,7 +391,22 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
           ),
           for(
             {column, value} <- it.set,
-            do: set_constant_problem(branch, column, value, key_sources)
+            do: set_problem(branch, columns, column, value, key_sources)
+          ),
+          dups(it.read_back, "insert_through read_back column"),
+          for(
+            a <- it.read_back,
+            do:
+              read_back_problem(
+                branch,
+                columns,
+                key,
+                a,
+                key_sources,
+                extension,
+                skipped,
+                set_columns
+              )
           )
         ])
     end
@@ -441,7 +456,29 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
     end
   end
 
-  defp set_constant_problem(branch, column, value, key_sources) do
+  # A `read_back` column is one the insert accepts a value for and checks on the new row, so it
+  # must be a view column the insert does not write.
+  defp read_back_problem(branch, columns, key, a, key_sources, extension, skipped, set_columns) do
+    cond do
+      a == key ->
+        "`insert_through` reads back #{inspect(a)}, which is the key: the legacy table allocates the key itself"
+
+      a not in columns ->
+        "`insert_through` reads back #{inspect(a)}, which is not a declared column"
+
+      a in extension ->
+        "`insert_through` reads back #{inspect(a)}, which is stored in the extension table"
+
+      insert_column_problem(branch, columns, key, a, key_sources, extension, skipped, set_columns) ==
+          [] ->
+        "`insert_through` reads back #{inspect(a)}, which the insert writes"
+
+      true ->
+        []
+    end
+  end
+
+  defp set_problem(branch, columns, column, value, key_sources) do
     twin = branch.twin
 
     cond do
@@ -451,11 +488,21 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
       column in key_sources ->
         "`insert_through` sets #{inspect(column)}, which forms the row's key: the legacy table allocates the key itself"
 
+      InsertThrough.derivation?(value) ->
+        derivation_problems(column, value, columns)
+
       problem = constant_type_problem(twin, column, value) ->
         problem
 
       true ->
         []
+    end
+  end
+
+  # A derivation reads the incoming view row: the union's own columns, never a relationship.
+  defp derivation_problems(column, value, columns) do
+    for {path, ref} <- Expr.refs(value), path != [] or ref not in columns do
+      "`insert_through` sets #{inspect(column)} from #{inspect(ref)}, which is not a declared column"
     end
   end
 

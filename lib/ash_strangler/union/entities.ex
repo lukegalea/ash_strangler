@@ -135,9 +135,21 @@ defmodule AshStrangler.Union.InsertThrough do
   An opt-in insert route on a `:dual_write` branch: an insert naming the branch
   (`NEW."__branch" = '<branch>'`) lands in the legacy table. The legacy table
   allocates its own key, the branch's plain `map` columns are written, `set:`
-  gives legacy columns a constant, and the trigger returns the view row of the
-  new key, so `RETURNING` carries the key and every default.
+  gives legacy columns a constant or derives them from the incoming row, and the
+  trigger returns the view row of the new key, so `RETURNING` carries the key and
+  every default. A `read_back` column is accepted when supplied, and the insert is
+  refused unless the new row reads it back.
   """
-  defstruct [:because, :set, :__spark_metadata__, columns: []]
+  defstruct [:because, :set, :__spark_metadata__, columns: [], read_back: []]
   @type t :: %__MODULE__{}
+
+  @literal_structs [Decimal, Date, Time, NaiveDateTime, DateTime, Ash.CiString]
+
+  @doc """
+  Whether a `set:` value is an expression over the incoming row rather than a constant: any
+  struct but the literal shapes `AshStrangler.Sql.Printer.literal/1` prints.
+  """
+  @spec derivation?(term()) :: boolean()
+  def derivation?(%struct{}), do: struct not in @literal_structs
+  def derivation?(_value), do: false
 end

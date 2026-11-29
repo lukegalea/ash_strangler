@@ -88,6 +88,7 @@ spark_locals_without_parens = [
   phase: 1,
   plugins: 1,
   read_action: 1,
+  read_back: 1,
   read_only?: 1,
   reference: 1,
   reference: 2,

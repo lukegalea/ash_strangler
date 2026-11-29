@@ -258,7 +258,28 @@ branch. A supplied value for a column the insert cannot write — an expression,
 constant or an unmapped column, a `not_written_back` column, a column a `set:`
 constant claims, a column read from a legacy column that forms the key, or the
 key itself — is refused with the same `BranchWriteRefused` as any refusal,
-naming the column.
+naming the column, unless the branch names it in `read_back`.
+
+A column the branch reads by an expression has no reverse, and the library does
+not invent one: a tenant read through a lookup (`map :site, from:
+expr(fragment("(SELECT s.code FROM south.sites s WHERE s.id = ?)", site_id))`)
+cannot be inverted when the lookup is not unique. An insert that must carry such
+a value derives the legacy columns from it instead, and has the new row prove it:
+
+```elixir
+insert_through because: "the south system files each visit under its site",
+  set: [site_id: expr(fragment("(SELECT s.id FROM south.sites s WHERE s.code = ?)", site))],
+  read_back: [:site]
+```
+
+A `set:` expression is a backward-side derivation, as in a `collapse` clause's
+`set:`: it reads the incoming view row (`NEW."site"`), is cast to the legacy
+column's type, and makes no invertibility claim. A `read_back` column is
+accepted when supplied and refused when NULL. After the legacy row and its
+extension row are written, the insert is refused, naming the column, unless the
+view row of the new key reads the supplied value back, so a derivation that
+finds no row, or another row, leaves no legacy row behind. An update of the
+column stays refused, as for any expression.
 
 ### Write-through rules of a `:dual_write` branch
 
@@ -280,9 +301,13 @@ legacy table cannot take it as is:
 - `insert_through because: "..."`: at `:dual_write`, an insert naming the branch lands in the
   legacy table (see Writes above). `insert_through [:a], because: "..."` narrows the written
   columns to the named ones; `set: [processed: true, verified: false]` gives legacy columns a
-  constant on every insert (the columns are the twin's, and need not be view columns). Refused on
-  a branch that is not at `:dual_write`, on the owned branch, on a `set:` column the twin lacks
-  or types incompatibly, and on a named column the insert cannot write.
+  constant on every insert, or an `expr(...)` derivation over the incoming row (the columns are
+  the twin's, and need not be view columns); `read_back: [:a]` names the view columns the insert
+  accepts and checks on the new row. Refused on a branch that is not at `:dual_write`, on the
+  owned branch, on a `set:` column the twin lacks or types incompatibly, on a `set:` expression
+  that reads a column the union does not declare, on a named column the insert cannot write, and
+  on a `read_back` column that is not declared, is the key, is an extension column or is one the
+  insert writes.
 - `security_definer true` on the union: the trigger functions are `SECURITY DEFINER SET search_path =
   pg_catalog`, so a role needs privileges on the view only. Every relation the triggers name is
   schema-qualified, so each twin must declare a schema, and `uuid_generate_v5` is qualified with

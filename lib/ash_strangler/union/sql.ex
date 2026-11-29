@@ -644,9 +644,11 @@ defmodule AshStrangler.Union.Sql do
         refusal(b, :insert, "the key column #{canonical_key} is allocated by the legacy table") <>
         "\n    END IF;\n" <>
         Enum.map_join(Info.columns(union), "", fn c ->
-          if c.name in extension or c.name in written,
-            do: "",
-            else: insert_guard(b, c, skipped, key_sources, set_columns)
+          cond do
+            c.name in extension or c.name in written -> ""
+            c.name in it.read_back -> read_back_guard(b, c)
+            true -> insert_guard(b, c, skipped, key_sources, set_columns)
+          end
         end) <>
         null_element_guards(b, :insert, json) <>
         Enum.map_join(collapses, "", &collapse_guards(b, :insert, &1))
@@ -661,7 +663,7 @@ defmodule AshStrangler.Union.Sql do
 
     insert_values =
       Enum.map(writable, &"CAST(NEW.#{q(&1.name)} AS #{legacy_type(b, &1.name)})") ++
-        Enum.map(it.set, fn {_, value} -> Printer.literal(value) end) ++
+        Enum.map(it.set, fn {column, value} -> insert_set_sql(b, column, value) end) ++
         Enum.map(json_columns, fn {_, keys} -> json_object(keys, fn _key, value -> value end) end) ++
         Enum.map(collapse_writes, fn {_, sql} -> sql end)
 
@@ -680,6 +682,7 @@ defmodule AshStrangler.Union.Sql do
       guards <>
       "    #{insert} #{returning}" <>
       extension_upsert_on_insert(union, extension, collapses, key_sql) <>
+      read_back_checks(union, b, it.read_back, key_sql) <>
       "    SELECT * INTO NEW FROM #{Info.view_name(union)} WHERE #{q(canonical_key)} = #{key_sql};\n" <>
       "    IF NOT FOUND THEN RAISE EXCEPTION 'row % is not in #{Info.view(union)} after the insert', #{key_sql}; END IF;\n" <>
       "    RETURN NEW;\n" <>
@@ -705,6 +708,41 @@ defmodule AshStrangler.Union.Sql do
       end
 
     "    IF NEW.#{q(c.name)} IS NOT NULL THEN\n      #{refusal(b, :insert, reason)}\n    END IF;\n"
+  end
+
+  # A `read_back` column is accepted when supplied, and required: the insert reads it back.
+  defp read_back_guard(b, c) do
+    reason = "column #{c.name} must be supplied: the insert reads it back on the new row"
+    "    IF NEW.#{q(c.name)} IS NULL THEN\n      #{refusal(b, :insert, reason)}\n    END IF;\n"
+  end
+
+  # Each `read_back` column, read on the view row of the new key while `NEW` still holds the
+  # supplied value. One the new row does not read back refuses the insert, and with it the
+  # legacy row and its extension row.
+  defp read_back_checks(union, b, columns, key_sql) do
+    key = q(Info.key(union))
+
+    Enum.map_join(columns, "", fn column ->
+      reason =
+        "column #{column} does not read back on the new row as the value the insert supplied"
+
+      "    IF (SELECT v.#{q(column)} FROM #{Info.view_name(union)} v WHERE v.#{key} = #{key_sql}) " <>
+        "IS DISTINCT FROM NEW.#{q(column)} THEN\n      #{refusal(b, :insert, reason)}\n    END IF;\n"
+    end)
+  end
+
+  # A `set:` value: a constant prints as itself, as it always has; an expression is a
+  # backward-side derivation over the incoming row (the trigger frame, as a collapse `set:`
+  # prints), cast to the legacy column's type.
+  defp insert_set_sql(b, column, value) do
+    if InsertThrough.derivation?(value) do
+      incoming = fn {_path, attribute} -> "NEW.#{q(attribute)}" end
+
+      "CAST(#{Printer.to_sql(value, ref: incoming)} AS " <>
+        "#{Printer.pg_type!(Twin.type!(b.twin, column))})"
+    else
+      Printer.literal(value)
+    end
   end
 
   # A supplied extension column lands in the extension table under the new key, and so does a
