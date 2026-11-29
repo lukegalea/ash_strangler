@@ -761,6 +761,58 @@ defmodule AshStrangler.UnionWriteTest do
       assert metadata!(table) == [%{"memberId" => 7, "schema" => 2}, %{"schema" => 2}]
     end
 
+    test "an insert through the branch writes the keys in the legacy INSERT itself" do
+      {view, table, _} =
+        json_install!(seed: nil, table: @identity_table <> ", metadata jsonb NOT NULL")
+
+      q!(
+        "INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'ada', '#{member(7)}')"
+      )
+
+      assert metadata!(table) == [%{"memberId" => 7}]
+    end
+
+    test "an insert through the branch records one ledger event, which carries the keys" do
+      {view, table, _} = json_install!(seed: nil, ledger?: true)
+      source_table = String.replace_prefix(table, "clinic_union.", "")
+
+      q!(
+        "INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'ada', '#{member(7)}')"
+      )
+
+      assert [["insert", "7"]] =
+               q!(
+                 "SELECT operation, new_row->'metadata'->>'memberId' FROM legacy_change_events WHERE source_table = $1",
+                 [source_table]
+               )
+    end
+
+    test "an insert whose key does not decode is refused before the legacy row is inserted" do
+      {view, _, _} = json_install!(seed: ~S|1, 'ada', '{}'|)
+
+      assert_raise Postgrex.Error, ~r/not a key of this kind/, fn ->
+        q!(
+          "INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'x', gen_random_uuid())"
+        )
+      end
+    end
+
+    test "a legacy default that is not a JSON object refuses an insert of its keys" do
+      {view, table, _} =
+        json_install!(seed: nil, table: @identity_table <> ~S|, metadata jsonb DEFAULT '[]'|)
+
+      assert refused!(fn ->
+               q!(
+                 "INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'ada', '#{member(7)}')"
+               )
+             end)["reason"] ==
+               "the legacy column metadata's default is not a JSON object, so member cannot be written into it"
+
+      # With no key supplied the column keeps its default.
+      q!("INSERT INTO #{view} (__branch, display) VALUES ('north', 'bo')")
+      assert metadata!(table) == [[]]
+    end
+
     test "an update sets only the keys whose column changed, and keeps every other key" do
       {view, table, _} =
         json_install!(seed: ~S|1, 'ada', '{"memberId": 7, "label": "a", "other": "kept"}'|)
