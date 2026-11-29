@@ -660,6 +660,39 @@ defmodule AshStrangler.UnionWriteTest do
 
   defp metadata!(table), do: List.flatten(q!("SELECT metadata FROM #{table} ORDER BY id"))
 
+  defp connect! do
+    config = TestRepo.config()
+
+    {:ok, conn} =
+      Postgrex.start_link(
+        hostname: config[:hostname],
+        port: config[:port],
+        username: config[:username],
+        password: config[:password],
+        database: config[:database]
+      )
+
+    conn
+  end
+
+  # Returns once a statement on `relation` waits for a lock.
+  defp await_lock_wait!(conn, relation, tries \\ 500) do
+    %{rows: [[waiting]]} =
+      Postgrex.query!(
+        conn,
+        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1",
+        ["%#{relation}%"]
+      )
+
+    cond do
+      waiting > 0 -> :ok
+      tries == 0 -> flunk("no statement on #{relation} waited for a lock")
+      true ->
+        Process.sleep(10)
+        await_lock_wait!(conn, relation, tries - 1)
+    end
+  end
+
   describe "json_key" do
     test "reads one key of a jsonb column behind the guards: a value, a packed key, a list of them" do
       {view, table, union} = json_install!(seed: nil)
@@ -787,6 +820,40 @@ defmodule AshStrangler.UnionWriteTest do
       # A write of another column still lands, and the stored value stays.
       q!("UPDATE #{view} SET display = 'Ada'")
       assert [["Ada", [1]]] = q!("SELECT name, metadata FROM #{table}")
+    end
+
+    # Outside the sandbox: a second connection must see the tables, and commit while the
+    # update waits for its row lock.
+    test "a stored value that stops being a JSON object while the update waits is refused" do
+      Ecto.Adapters.SQL.Sandbox.unboxed_run(TestRepo, fn ->
+        {:ok, {view, table, union}} =
+          TestRepo.transaction(fn -> json_install!(seed: ~S|1, 'ada', '{"memberId": 7}'|) end)
+
+        try do
+          legacy = connect!()
+          Postgrex.query!(legacy, "BEGIN", [])
+          Postgrex.query!(legacy, "UPDATE #{table} SET metadata = '[1]'", [])
+
+          commit =
+            Task.async(fn ->
+              await_lock_wait!(connect!(), view)
+              Postgrex.query!(legacy, "COMMIT", [])
+            end)
+
+          input = refused!(fn -> TestRepo.query!("UPDATE #{view} SET member = '#{member(9)}'") end)
+          Task.await(commit)
+
+          assert input["reason"] ==
+                   "the legacy column metadata is not a JSON object, so member cannot be written into it"
+
+          assert [[[1]]] = TestRepo.query!("SELECT metadata FROM #{table}").rows
+        after
+          for %{down: down} <- Enum.reverse(AshStrangler.Migration.statements(union)),
+              do: TestRepo.query!(down)
+
+          TestRepo.query!("DROP TABLE #{table}")
+        end
+      end)
     end
 
     test "a stored list the column does not read whole refuses an update of the list" do
