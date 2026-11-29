@@ -661,22 +661,13 @@ defmodule AshStrangler.UnionWriteTest do
   defp metadata!(table), do: List.flatten(q!("SELECT metadata FROM #{table} ORDER BY id"))
 
   defp connect! do
-    config = TestRepo.config()
-
-    {:ok, conn} =
-      Postgrex.start_link(
-        hostname: config[:hostname],
-        port: config[:port],
-        username: config[:username],
-        password: config[:password],
-        database: config[:database]
-      )
-
+    opts = Keyword.take(TestRepo.config(), [:hostname, :port, :username, :password, :database])
+    {:ok, conn} = Postgrex.start_link(opts)
     conn
   end
 
-  # Returns once a statement on `relation` waits for a lock.
-  defp await_lock_wait!(conn, relation, tries \\ 500) do
+  # Returns once a statement on `relation` waits for a lock; flunks after 5 seconds.
+  defp await_lock_wait!(conn, relation, deadline \\ System.monotonic_time(:millisecond) + 5_000) do
     %{rows: [[waiting]]} =
       Postgrex.query!(
         conn,
@@ -688,12 +679,12 @@ defmodule AshStrangler.UnionWriteTest do
       waiting > 0 ->
         :ok
 
-      tries == 0 ->
+      System.monotonic_time(:millisecond) > deadline ->
         flunk("no statement on #{relation} waited for a lock")
 
       true ->
         Process.sleep(10)
-        await_lock_wait!(conn, relation, tries - 1)
+        await_lock_wait!(conn, relation, deadline)
     end
   end
 
@@ -902,32 +893,37 @@ defmodule AshStrangler.UnionWriteTest do
         {:ok, {view, table, union}} =
           TestRepo.transaction(fn -> json_install!(seed: ~S|1, 'ada', '{"memberId": 7}'|) end)
 
-        try do
-          legacy = connect!()
-          Postgrex.query!(legacy, "BEGIN", [])
-          Postgrex.query!(legacy, "UPDATE #{table} SET metadata = '[1]'", [])
+        # The test process is gone by on_exit, and with it the linked connection below, so its
+        # transaction is rolled back before the DDL, whatever failed.
+        on_exit(fn ->
+          conn = connect!()
 
-          commit =
-            Task.async(fn ->
-              await_lock_wait!(connect!(), view)
-              Postgrex.query!(legacy, "COMMIT", [])
-            end)
-
-          input =
-            refused!(fn -> TestRepo.query!("UPDATE #{view} SET member = '#{member(9)}'") end)
-
-          Task.await(commit)
-
-          assert input["reason"] ==
-                   "the legacy column metadata is not a JSON object, so member cannot be written into it"
-
-          assert [[[1]]] = TestRepo.query!("SELECT metadata FROM #{table}").rows
-        after
           for %{down: down} <- Enum.reverse(AshStrangler.Migration.statements(union)),
-              do: TestRepo.query!(down)
+              do: Postgrex.query!(conn, down, [])
 
-          TestRepo.query!("DROP TABLE #{table}")
-        end
+          Postgrex.query!(conn, "DROP TABLE #{table}", [])
+        end)
+
+        legacy = connect!()
+        Postgrex.query!(legacy, "BEGIN", [])
+        Postgrex.query!(legacy, "UPDATE #{table} SET metadata = '[1]'", [])
+
+        commit =
+          Task.async(fn ->
+            await_lock_wait!(connect!(), view)
+            Postgrex.query!(legacy, "COMMIT", [])
+          end)
+
+        input =
+          refused!(fn -> TestRepo.query!("UPDATE #{view} SET member = '#{member(9)}'") end)
+
+        # Longer than the 5 seconds await_lock_wait! polls for.
+        Task.await(commit, 15_000)
+
+        assert input["reason"] ==
+                 "the legacy column metadata is not a JSON object, so member cannot be written into it"
+
+        assert [[[1]]] = TestRepo.query!("SELECT metadata FROM #{table}").rows
       end)
     end
 
