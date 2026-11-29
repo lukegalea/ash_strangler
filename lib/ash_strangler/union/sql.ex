@@ -624,13 +624,17 @@ defmodule AshStrangler.Union.Sql do
             else: insert_guard(b, c, skipped, key_sources, set_columns)
         end) <> null_element_guards(b, :insert, json)
 
+    json_columns = Enum.map(json_by_column(json), &elem(&1, 0))
+
     insert_columns =
       Enum.map(writable, &frame.({[], source_attr(b, &1.name)})) ++
-        Enum.map(it.set, fn {column, _} -> frame.({[], column}) end)
+        Enum.map(it.set, fn {column, _} -> frame.({[], column}) end) ++
+        Enum.map(json_columns, &frame.({[], &1}))
 
     insert_values =
       Enum.map(writable, &"CAST(NEW.#{q(&1.name)} AS #{legacy_type(b, &1.name)})") ++
-        Enum.map(it.set, fn {_, value} -> Printer.literal(value) end)
+        Enum.map(it.set, fn {_, value} -> Printer.literal(value) end) ++
+        Enum.map(json_columns, &json_var(b, &1))
 
     insert =
       if insert_columns == [] do
@@ -645,8 +649,8 @@ defmodule AshStrangler.Union.Sql do
 
     "  IF NEW.\"__branch\" = #{Printer.literal(to_string(b.name))} THEN\n" <>
       guards <>
+      json_values_on_insert(b, json) <>
       "    #{insert} #{returning}" <>
-      json_merge_on_insert(b, json) <>
       extension_upsert_on_insert(union, extension, key_sql) <>
       "    SELECT * INTO NEW FROM #{Info.view_name(union)} WHERE #{q(canonical_key)} = #{key_sql};\n" <>
       "    IF NOT FOUND THEN RAISE EXCEPTION 'row % is not in #{Info.view(union)} after the insert', #{key_sql}; END IF;\n" <>
@@ -675,26 +679,55 @@ defmodule AshStrangler.Union.Sql do
     "    IF NEW.#{q(c.name)} IS NOT NULL THEN\n      #{refusal(b, :insert, reason)}\n    END IF;\n"
   end
 
-  # The INSERT leaves a jsonb column out, so the legacy column's default applies; the supplied
-  # keys are then merged into the new row's value. Nothing supplied, no write.
-  defp json_merge_on_insert(b, json) do
-    frame = Printer.bare_frame(b.twin)
-    [branch_key] = b.keys
-
-    match =
-      branch_key
-      |> AshStrangler.Key.columns()
-      |> Enum.map_join(" AND ", &"#{frame.({[], &1})} = #{key_var(b, &1)}")
+  # Before the INSERT, the value it writes into each jsonb column: the legacy column's default,
+  # evaluated here, with the supplied keys merged in. So the legacy row is written in one
+  # statement, and a packed key that does not decode fails before it. A default that is neither
+  # NULL nor a JSON object refuses a supplied key, never replaced; with none supplied the column
+  # takes its default as it is.
+  defp json_values_on_insert(b, json) do
+    relation = Printer.literal(Twin.sql_relation(b.twin))
 
     for {from, keys} <- json_by_column(json), into: "" do
-      column = frame.({[], from})
+      var = json_var(b, from)
       supplied = Enum.map_join(keys, " OR ", &"NEW.#{q(&1.attribute)} IS NOT NULL")
-      object = "CASE WHEN jsonb_typeof(#{column}) = 'object' THEN #{column} ELSE '{}'::jsonb END"
 
-      "    IF #{supplied} THEN\n" <>
-        "      UPDATE #{Twin.sql_relation(b.twin)} SET #{column} = #{object} || " <>
-        "#{json_object(keys, fn _key, value -> value end)} WHERE #{match};\n    END IF;\n"
+      default =
+        "SELECT 'SELECT CAST((' || pg_get_expr(d.adbin, d.adrelid) || ') AS jsonb)' " <>
+          "FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum " <>
+          "WHERE d.adrelid = #{relation}::regclass AND a.attname = #{Printer.literal(Twin.column!(b.twin, from))}"
+
+      refusals =
+        Enum.map_join(keys, "", fn key ->
+          "        IF NEW.#{q(key.attribute)} IS NOT NULL THEN\n          " <>
+            refusal(
+              b,
+              :insert,
+              "the legacy column #{from}'s default is not a JSON object, so #{key.attribute} cannot be written into it"
+            ) <> "\n        END IF;\n"
+        end)
+
+      object = "CASE WHEN jsonb_typeof(#{var}) = 'object' THEN #{var} ELSE '{}'::jsonb END"
+
+      "    EXECUTE coalesce((#{default}), 'SELECT NULL::jsonb') INTO #{var};\n" <>
+        "    IF #{supplied} THEN\n" <>
+        "      IF jsonb_typeof(#{var}) NOT IN ('object', 'null') THEN\n" <>
+        refusals <>
+        "      END IF;\n" <>
+        "      #{var} := #{object} || #{json_object(keys, fn _key, value -> value end)};\n" <>
+        "    END IF;\n"
     end
+  end
+
+  # The plpgsql variable an insert route builds a jsonb column's value in.
+  defp json_var(b, from) do
+    index =
+      b
+      |> Info.json_keys()
+      |> Enum.map(& &1.from)
+      |> Enum.uniq()
+      |> Enum.find_index(&(&1 == from))
+
+    "strangler_#{b.name}_json_#{index}"
   end
 
   # A supplied extension column lands in the extension table under the new key;
@@ -714,15 +747,26 @@ defmodule AshStrangler.Union.Sql do
   end
 
   # The plpgsql variables an insert route reads the allocated key columns into,
-  # one per column the branch's key derives from, typed as the twin types them.
+  # one per column the branch's key derives from, typed as the twin types them,
+  # and one per jsonb column its json keys write.
   defp declare_key_vars(b) do
     [branch_key] = b.keys
 
-    branch_key
-    |> AshStrangler.Key.columns()
-    |> Enum.map_join("", fn column ->
-      "  #{key_var(b, column)} #{Printer.pg_type!(Twin.type!(b.twin, column))};\n"
-    end)
+    keys =
+      branch_key
+      |> AshStrangler.Key.columns()
+      |> Enum.map_join("", fn column ->
+        "  #{key_var(b, column)} #{Printer.pg_type!(Twin.type!(b.twin, column))};\n"
+      end)
+
+    json =
+      b
+      |> Info.json_keys()
+      |> Enum.map(& &1.from)
+      |> Enum.uniq()
+      |> Enum.map_join("", &"  #{json_var(b, &1)} jsonb;\n")
+
+    keys <> json
   end
 
   defp key_var(b, column) do

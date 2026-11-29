@@ -516,8 +516,8 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
   guards. On a `:dual_write` branch an insert through the branch merges the supplied keys into the
   jsonb column's default, and an update rewrites only the keys whose column changed, keeping every
   other key. A packed value that is not a key of its kind fails `not a key of this kind`; a NULL
-  list element, a stored value that is not a JSON object, and a stored list the column does not
-  read whole are refused (`BranchWriteRefused`).
+  list element, a stored value or a default that is not a JSON object, and a stored list the
+  column does not read whole are refused (`BranchWriteRefused`).
 - A branch shows every row of its twin unless it has a `filter expr(...)` over the twin's columns;
   rows the filter excludes belong to no branch.
 - Host checks read `AshStrangler.Union.Info` (`lens_kinds/2`, `phase/2`), not the

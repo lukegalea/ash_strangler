@@ -810,7 +810,7 @@ defmodule AshStrangler.UnionWriteTest do
 
       # With no key supplied the column keeps its default.
       q!("INSERT INTO #{view} (__branch, display) VALUES ('north', 'bo')")
-      assert metadata!(table) == [[]]
+      assert [[[]]] = q!("SELECT metadata FROM #{table}")
     end
 
     test "an update sets only the keys whose column changed, and keeps every other key" do

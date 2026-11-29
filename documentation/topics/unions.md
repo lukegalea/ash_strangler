@@ -144,10 +144,12 @@ order: an element of another JSON type is dropped, a number the guard refuses is
 
 At `:dual_write` the branch writes the key back:
 
-- an insert through the branch (`insert_through`) leaves the jsonb column to its legacy default,
-  then merges the supplied keys into it, so every other key the default holds stays (a default
-  that is NULL or not an object takes the keys as a new object); a NULL column writes no key, and
-  with none supplied the column keeps its default;
+- an insert through the branch (`insert_through`) merges the supplied keys into the jsonb
+  column's legacy default and writes the result in the legacy INSERT itself, one statement, so
+  every other key the default holds stays and the legacy triggers see one insert. A NULL default
+  takes the keys as a new object; a default that is neither NULL nor a JSON object refuses the
+  insert, naming the column. A NULL column writes no key, and with none supplied the column keeps
+  its default. A packed key is decoded before the legacy row is written;
 - an update sets only the keys whose column changed, on the stored object, so every other key
   stays, a concurrent commit to one included; a NULL removes the key. A stored value that is
   neither NULL nor a JSON object refuses the update, naming the column. So does a `list?: true`
