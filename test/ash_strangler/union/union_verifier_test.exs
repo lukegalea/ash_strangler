@@ -417,6 +417,33 @@ defmodule AshStrangler.UnionVerifierTest do
                "insert_through column :patient is declared 2 times"
     end
 
+    test "a set derivation that reads a column the union does not declare" do
+      derivation =
+        ~S|insert_through because: "why", set: [clinic_id: expr(fragment("(SELECT 7 WHERE ? IS NOT NULL)", ghost))]|
+
+      assert rejection(valid(north: inside(@north, derivation))) =~
+               "sets :clinic_id from :ghost, which is not a declared column"
+    end
+
+    test "a read-back column the union does not declare, the key, an extension column, or one the insert writes" do
+      read_back = &inside(&1, ~s|insert_through because: "why", read_back: #{inspect(&2)}|)
+
+      assert rejection(valid(north: read_back.(@north, [:ghost]))) =~
+               "reads back :ghost, which is not a declared column"
+
+      assert rejection(valid(north: read_back.(@north, [:id]))) =~
+               "reads back :id, which is the key"
+
+      assert rejection(valid(north: read_back.(@north, [:patient]))) =~
+               "reads back :patient, which the insert writes"
+
+      extension =
+        String.replace(@north, ~S|unmapped [:notes], because: "none"|, "extension [:notes]")
+
+      assert rejection(valid(north: read_back.(extension, [:notes]))) =~
+               "reads back :notes, which is stored in the extension table"
+    end
+
     test "a declaration the branch can carry is accepted" do
       assert :ok =
                VerifyUnion.verify(
