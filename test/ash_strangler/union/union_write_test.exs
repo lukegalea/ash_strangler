@@ -699,7 +699,7 @@ defmodule AshStrangler.UnionWriteTest do
 
       q!("""
       INSERT INTO #{table} (id, name, metadata) VALUES
-        (1, 'a', '{"memberId": 7, "memberIds": [1, 2.5, "x", 3], "label": "ada", "count": 4}'),
+        (1, 'a', '{"memberId": 7, "memberIds": [1, 2.5, "x", 3, 3000000000], "label": "ada", "count": 4}'),
         (2, 'b', '{"memberId": 12.5, "memberIds": 5, "label": 9, "count": 1e10}'),
         (3, 'c', '{"memberId": "7", "label": null}'),
         (4, 'd', NULL)
@@ -710,7 +710,7 @@ defmodule AshStrangler.UnionWriteTest do
       # A fraction or a number past the part's range reads NULL, and is a NULL element in a list;
       # a list drops what is not a number; anything but an array is the empty list.
       assert [
-               ["a", ^m7, [^m1, nil, ^m3], "ada", 4],
+               ["a", ^m7, [^m1, nil, ^m3, nil], "ada", 4],
                ["b", nil, [], nil, nil],
                ["c", nil, [], nil, nil],
                ["d", nil, [], nil, nil]
@@ -774,6 +774,12 @@ defmodule AshStrangler.UnionWriteTest do
       q!("UPDATE #{view} SET label = NULL, member = NULL")
       assert [%{"memberIds" => [1], "other" => "kept"} = metadata] = metadata!(table)
       refute Map.has_key?(metadata, "label") or Map.has_key?(metadata, "memberId")
+
+      # A NULL column takes the keys as a new object.
+      q!("UPDATE #{table} SET metadata = NULL")
+      q!("UPDATE #{view} SET member = '#{member(4)}'")
+      assert [%{"memberId" => 4} = metadata] = metadata!(table)
+      assert map_size(metadata) == 1
     end
 
     test "a value that does not decode, a NULL element and an undeclared expression are refused" do
@@ -782,6 +788,14 @@ defmodule AshStrangler.UnionWriteTest do
       assert_raise Postgrex.Error, ~r/not a key of this kind/, fn ->
         q!("UPDATE #{view} SET member = gen_random_uuid()")
       end
+
+      assert_raise Postgrex.Error, ~r/not a key of this kind/, fn ->
+        q!(
+          "INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'x', gen_random_uuid())"
+        )
+      end
+
+      assert [[1]] = q!("SELECT count(*)::int FROM #{table}")
 
       null_element = "column member_ids has a NULL element, which has no legacy value to write"
 
