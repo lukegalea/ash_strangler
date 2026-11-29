@@ -775,5 +775,27 @@ defmodule AshStrangler.UnionWriteTest do
       q!("UPDATE #{view} SET display = 'Ada'")
       assert [["Ada", [1]]] = q!("SELECT name, metadata FROM #{table}")
     end
+
+    test "a stored list the column does not read whole refuses an update of the list" do
+      {view, table, _} = json_install!(seed: ~S|1, 'ada', '{"memberIds": [1, 2.5, "x", 3]}'|)
+
+      reason =
+        "key memberIds of the legacy column metadata holds a value member_ids does not read, " <>
+          "so member_ids cannot be written into it"
+
+      assert refused!(fn ->
+               q!("UPDATE #{view} SET member_ids = ARRAY['#{member(1)}', '#{member(3)}']::uuid[]")
+             end)["reason"] == reason
+
+      q!(~s|UPDATE #{table} SET metadata = '{"memberIds": 5}'|)
+
+      assert refused!(fn ->
+               q!("UPDATE #{view} SET member_ids = ARRAY['#{member(1)}']::uuid[]")
+             end)["reason"] == reason
+
+      # A write of another key still lands, and the stored list stays.
+      q!("UPDATE #{view} SET member = '#{member(7)}'")
+      assert [%{"memberId" => 7, "memberIds" => 5}] = metadata!(table)
+    end
   end
 end
