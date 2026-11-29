@@ -496,4 +496,72 @@ defmodule AshStrangler.UnionVerifierTest do
       assert :ok = VerifyUnion.verify(probe(read_only).spark_dsl_config())
     end
   end
+
+  @agreements ~S"""
+    legacy :agreements do
+      twin AshStrangler.Test.Legacy.Contracts
+      phase :dual_write
+      refused_because "agreements writes"
+      key :id, strategy: :identity
+      map :title, from: :name
+    end
+  """
+
+  @stage ~S"""
+  collapse :stage do
+    state :reviewing, representation: {:extension, :stage_state}
+    state :archived, when: expr(not is_nil(archived)), derived: true
+    state :live, when: expr(processed == true), set: [verified: true]
+    state :drafting, when: :otherwise, set: [processed: false]
+  end
+  """
+
+  defp collapse_union(mappings, columns \\ "column :stage, :string\ncolumn :note, :string") do
+    Enum.join(
+      ["column :title, :string", columns, inside(@agreements, mappings), "owned :native"],
+      "\n"
+    )
+  end
+
+  describe "collapse" do
+    test "a collapse with an extension state beside the branch's extension block is accepted" do
+      union = collapse_union(@stage <> "\nextension [:note]")
+
+      assert :ok = VerifyUnion.verify(probe(union).spark_dsl_config())
+    end
+
+    test "an extension state on a branch with no extension block" do
+      assert rejection(collapse_union(@stage, "column :stage, :string")) =~
+               "collapse :stage: state :reviewing declares {:extension, _} but the branch has no `extension` block"
+    end
+
+    test "a guard or a set over a column the twin lacks" do
+      guard = String.replace(@stage, "not is_nil(archived)", "not is_nil(ghost)")
+
+      assert rejection(collapse_union(guard <> "\nextension [:note]")) =~
+               "collapse :stage reads :ghost, which AshStrangler.Test.Legacy.Contracts does not have"
+
+      set = String.replace(@stage, "set: [verified: true]", "set: [phantom: true]")
+
+      assert rejection(collapse_union(set <> "\nextension [:note]")) =~
+               "collapse :stage writes :phantom, which AshStrangler.Test.Legacy.Contracts does not have"
+    end
+
+    test "on a :dual_write branch, a set column no other mapping writes" do
+      beside = @stage <> "\nextension [:note]\nmap :checked, from: :verified"
+      columns = "column :stage, :string\ncolumn :note, :string\ncolumn :checked, :boolean"
+
+      assert rejection(collapse_union(beside, columns)) =~
+               "collapse :stage writes :verified, which column :checked is also mapped from"
+
+      read_only =
+        String.replace(
+          collapse_union(beside, columns),
+          "phase :dual_write",
+          "phase :read_from_legacy"
+        )
+
+      assert :ok = VerifyUnion.verify(probe(read_only).spark_dsl_config())
+    end
+  end
 end
