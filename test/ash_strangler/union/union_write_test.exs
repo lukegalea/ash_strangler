@@ -779,13 +779,18 @@ defmodule AshStrangler.UnionWriteTest do
     end
 
     test "an insert whose key does not decode is refused before the legacy row is inserted" do
-      {view, _, _} = json_install!(seed: ~S|1, 'ada', '{}'|)
+      {view, table, _} = json_install!(seed: nil)
 
       assert_raise Postgrex.Error, ~r/not a key of this kind/, fn ->
         q!(
           "INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'x', gen_random_uuid())"
         )
       end
+
+      # A draw from the identity sequence is not rolled back, so the next row taking id 1 shows
+      # the refused insert never reached the legacy INSERT.
+      q!("INSERT INTO #{view} (__branch, display) VALUES ('north', 'bo')")
+      assert q!("SELECT id FROM #{table}") == [[1]]
     end
 
     test "a legacy default that is not a JSON object refuses an insert of its keys" do
@@ -802,6 +807,24 @@ defmodule AshStrangler.UnionWriteTest do
       # With no key supplied the column keeps its default.
       q!("INSERT INTO #{view} (__branch, display) VALUES ('north', 'bo')")
       assert [[[]]] = q!("SELECT metadata FROM #{table}")
+    end
+
+    test "a generated legacy jsonb column refuses every insert through the branch" do
+      {view, table, _} =
+        json_install!(
+          seed: nil,
+          table: @identity_table <> ~S|, metadata jsonb GENERATED ALWAYS AS ('{"n": 1}') STORED|
+        )
+
+      for insert <- [
+            "INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'ada', '#{member(7)}')",
+            "INSERT INTO #{view} (__branch, display) VALUES ('north', 'bo')"
+          ] do
+        assert refused!(fn -> q!(insert) end)["reason"] ==
+                 "the legacy column metadata is generated, so no key can be written into it"
+      end
+
+      assert q!("SELECT count(*) FROM #{table}") == [[0]]
     end
 
     test "an update sets only the keys whose column changed, and keeps every other key" do
