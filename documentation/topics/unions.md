@@ -205,7 +205,8 @@ the branch is at `:dual_write` and declares `insert_through`. Naming the branch
 is the host's per-row choice; nothing else changes. The legacy table allocates
 its own key (whatever default its schema carries — the route writes no key
 column), the trigger inserts the legacy row with the branch's plain `map`
-columns, its `json_key` columns and the `set:` constants, upserts `extension` columns
+columns and the `set:` constants, merges its `json_key` columns into the jsonb
+column's default, upserts `extension` columns
 into the extension
 table under the key the new row derives, and returns the view row of that key:
 `RETURNING` carries the key and every default, with `__branch` naming the legacy

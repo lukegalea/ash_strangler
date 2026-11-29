@@ -624,17 +624,13 @@ defmodule AshStrangler.Union.Sql do
             else: insert_guard(b, c, skipped, key_sources, set_columns)
         end) <> null_element_guards(b, :insert, json)
 
-    json_columns = json_by_column(json)
-
     insert_columns =
       Enum.map(writable, &frame.({[], source_attr(b, &1.name)})) ++
-        Enum.map(it.set, fn {column, _} -> frame.({[], column}) end) ++
-        Enum.map(json_columns, fn {from, _} -> frame.({[], from}) end)
+        Enum.map(it.set, fn {column, _} -> frame.({[], column}) end)
 
     insert_values =
       Enum.map(writable, &"CAST(NEW.#{q(&1.name)} AS #{legacy_type(b, &1.name)})") ++
-        Enum.map(it.set, fn {_, value} -> Printer.literal(value) end) ++
-        Enum.map(json_columns, fn {_, keys} -> json_object(keys, fn _key, value -> value end) end)
+        Enum.map(it.set, fn {_, value} -> Printer.literal(value) end)
 
     insert =
       if insert_columns == [] do
@@ -650,6 +646,7 @@ defmodule AshStrangler.Union.Sql do
     "  IF NEW.\"__branch\" = #{Printer.literal(to_string(b.name))} THEN\n" <>
       guards <>
       "    #{insert} #{returning}" <>
+      json_merge_on_insert(b, json) <>
       extension_upsert_on_insert(union, extension, key_sql) <>
       "    SELECT * INTO NEW FROM #{Info.view_name(union)} WHERE #{q(canonical_key)} = #{key_sql};\n" <>
       "    IF NOT FOUND THEN RAISE EXCEPTION 'row % is not in #{Info.view(union)} after the insert', #{key_sql}; END IF;\n" <>
@@ -676,6 +673,28 @@ defmodule AshStrangler.Union.Sql do
       end
 
     "    IF NEW.#{q(c.name)} IS NOT NULL THEN\n      #{refusal(b, :insert, reason)}\n    END IF;\n"
+  end
+
+  # The INSERT leaves a jsonb column out, so the legacy column's default applies; the supplied
+  # keys are then merged into the new row's value. Nothing supplied, no write.
+  defp json_merge_on_insert(b, json) do
+    frame = Printer.bare_frame(b.twin)
+    [branch_key] = b.keys
+
+    match =
+      branch_key
+      |> AshStrangler.Key.columns()
+      |> Enum.map_join(" AND ", &"#{frame.({[], &1})} = #{key_var(b, &1)}")
+
+    for {from, keys} <- json_by_column(json), into: "" do
+      column = frame.({[], from})
+      supplied = Enum.map_join(keys, " OR ", &"NEW.#{q(&1.attribute)} IS NOT NULL")
+      object = "CASE WHEN jsonb_typeof(#{column}) = 'object' THEN #{column} ELSE '{}'::jsonb END"
+
+      "    IF #{supplied} THEN\n" <>
+        "      UPDATE #{Twin.sql_relation(b.twin)} SET #{column} = #{object} || " <>
+        "#{json_object(keys, fn _key, value -> value end)} WHERE #{match};\n    END IF;\n"
+    end
   end
 
   # A supplied extension column lands in the extension table under the new key;
