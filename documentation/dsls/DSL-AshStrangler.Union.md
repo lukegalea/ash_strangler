@@ -355,16 +355,17 @@ collapse attribute
 ```
 
 
-Several legacy columns collapsed into one attribute by a decision table.
+A column read from the twin's columns through a decision table, and written back through
+it at `:dual_write`: the `state` clauses of a `strangler.source` collapse.
 
-The four-columns-into-one-lifecycle case, which 0.1 could only express as an
-irreversible `CASE` — its own README conceded as much, with *"Four legacy
-columns with no single inverse. Supply `to:`/`into:` before enabling
-dual-write"*, which was an invitation to write the bug this design refuses.
-
-From one block: the forward `CASE` for the view, the backward multi-column
-assignment for the trigger, the reverse-view columns, the diagram's fan-in,
-and four of the obligations in `AshStrangler.Obligations`.
+The view reads each `{:extension, column}` state first, from the extension table (the
+branch needs an `extension` block), then the `when:` guards in declared order, then
+`:otherwise`. A write of the column, through an insert naming the branch or an update
+that changes it, stores an extension state in the extension table and holds the legacy
+columns; a legacy-encoded state writes its `set:` and clears the extension state. A
+refused, `derived:` or unanswered value, and an update to NULL, raise
+`BranchWriteRefused`. An insert that leaves the column out writes the `insert_through`
+constants, else the `:otherwise` clause's `set:`.
 
 
 ### Nested DSLs
@@ -373,17 +374,12 @@ and four of the obligations in `AshStrangler.Obligations`.
 
 ### Examples
 ```
-collapse :status do
-  hit_policy :first
-
-  state :archived,  when: expr(is_deleted),
-                    set: [is_deleted: true,  cancelled_at: nil,     approved_at: nil]
-  state :cancelled, when: expr(not is_nil(cancelled_at)),
-                    set: [is_deleted: false, cancelled_at: touch(), approved_at: nil]
-  state :active,    when: expr(not is_nil(approved_at)),
-                    set: [is_deleted: false, cancelled_at: nil,     approved_at: touch()]
-  state :pending,   when: :otherwise,
-                    set: [is_deleted: false, cancelled_at: nil,     approved_at: nil]
+collapse :stage do
+  state :drafting, representation: {:extension, :stage_state}
+  state :closed, representation: {:refuse, reason: "north closes its own rows"}
+  state :archived, when: expr(not is_nil(archived)), derived: true
+  state :live, when: expr(processed == true), set: [verified: true]
+  state :drafting, when: :otherwise, set: [processed: false]
 end
 
 ```
@@ -395,13 +391,7 @@ end
 | Name | Type | Default | Docs |
 |------|------|---------|------|
 | [`attribute`](#union-legacy-collapse-attribute){: #union-legacy-collapse-attribute .spark-required} | `atom` |  |  |
-### Options
 
-| Name | Type | Default | Docs |
-|------|------|---------|------|
-| [`hit_policy`](#union-legacy-collapse-hit_policy){: #union-legacy-collapse-hit_policy } | `:first \| :unique` | `:first` | DMN's hit policies, and they mean different things to the verifier. - `:first` — clauses are tried in order and the first match wins, so   overlap is legal and only an *unreachable* clause is an error. - `:unique` — no two clauses may overlap at all. Stricter, and worth it   when the clauses are meant to be independent facts rather than an   ordered cascade, because then an overlap is a modelling mistake rather   than a precedence. |
-| [`read_only?`](#union-legacy-collapse-read_only?){: #union-legacy-collapse-read_only? } | `boolean` | `false` | Opt out of the write direction. This is **not** the declaration `writable?` used to be. Writability is derived: a mapping whose reverse can be constructed is writable, and saying `read_only? true` about one is refused rather than believed — a mapping that claims "not decomposable" about something perfectly decomposable is prose drifting from fact, and 0.1 had exactly that in its own fixtures. Requires `because:`, because that text is quoted verbatim in the runtime error raised when something tries to write the attribute. It is the message somebody reads at 3am, not documentation. |
-| [`because`](#union-legacy-collapse-because){: #union-legacy-collapse-because } | `String.t` |  | Why this mapping has no write direction. Required when `read_only? true`, and **forbidden** otherwise. |
 
 
 ### union.legacy.collapse.state
@@ -410,21 +400,15 @@ state value
 ```
 
 
-One clause of a `collapse`: a forward guard and a backward assignment.
-
-This is Sparcl's `case … of { p → e with e′ }` (rule **T-RCase**, ICFP 2020)
-and HOBiT's bidirectional `case` (ESOP 2018) — each branch carries both
-directions, which is what makes the whole table invertible.
+One clause of a branch's `collapse`: a guard over the twin's columns, and what a write of
+its value stores.
 
 
 
 
 ### Examples
 ```
-state :cancelled,
-  when: expr(not is_nil(cancelled_at)),
-  set: [is_deleted: false, cancelled_at: touch(), approved_at: nil]
-
+state :live, when: expr(processed == true), set: [verified: true]
 ```
 
 
@@ -438,10 +422,10 @@ state :cancelled,
 
 | Name | Type | Default | Docs |
 |------|------|---------|------|
-| [`when`](#union-legacy-collapse-state-when){: #union-legacy-collapse-state-when } | `:otherwise \| any` |  | The guard, as an expression over legacy columns, or `:otherwise` for the fallback clause. Required unless `representation:` says otherwise — an extension state is read from the extension table and has no legacy guard, and `{:refuse, _}` and `{:lossy, _}` states are never forward-producible. Exactly one clause may be `:otherwise` and it must be last — a guard after the fallback can never be reached, which the DMN literature calls a masked rule and `AshStrangler.Obligations` reports as one. |
-| [`representation`](#union-legacy-collapse-state-representation){: #union-legacy-collapse-state-representation } | `any` |  | The declared answer for a state the legacy schema cannot represent. One of:   * `{:extension, :column}` — the value lives in the extension table,     in a column added implicitly. The forward direction reads     `ext."column"` before any legacy guard; the backward direction     writes the extension column and leaves the legacy columns     untouched. No `when:` and no `set:` — there is no legacy encoding     to guard on or write to.   * `{:refuse, reason: "..."}` — a write to this state aborts the     transaction with `ERRCODE P0001` and the reason quoted verbatim.     Refused while the legacy side is authoritative. Never     forward-producible; no `when:` and no `set:`.   * `{:lossy, to: :state, loss: "..."}` — reads collapse to the `to:`     state; a write to it applies the `to:` state's `set:` values. The     `loss:` text is surfaced verbatim by `mix ash_strangler.check`     under "Declared losses". Never forward-producible; no `when:`. |
+| [`when`](#union-legacy-collapse-state-when){: #union-legacy-collapse-state-when } | `:otherwise \| any` |  | The guard, as an expression over the twin's columns, or `:otherwise` for the fallback clause, which comes last. Required unless `representation:` says otherwise. |
+| [`representation`](#union-legacy-collapse-state-representation){: #union-legacy-collapse-state-representation } | `any` |  | The answer for a state the legacy table cannot hold. One of:   * `{:extension, :column}`: the value lives in `column` of the union's extension     table, added implicitly and typed as the collapsed column. It is read before any     legacy guard; a write stores it there and holds the legacy columns. No `when:` and     no `set:`.   * `{:refuse, reason: "..."}`: a write of the state raises `BranchWriteRefused` with     the reason. Never read; no `when:` and no `set:`.   * `{:lossy, to: :state, loss: "..."}`: a write of the state applies the `set:` of the     `to:` state's clause that has one. Never read; no `when:`. |
 | [`derived`](#union-legacy-collapse-state-derived){: #union-legacy-collapse-state-derived } | `boolean` | `false` | The state is a FUNCTION of legacy data — time-nondeterministic guards allowed (`expr(expiry_date < fragment("CURRENT_DATE"))`), because the expression renders in the view's SELECT and never in a generated column. Forward-only: no `set:` (there is nothing to write back — the state was never stored), and the backward direction never produces it. A machine transition whose `to:` is a derived state is refused by `VerifyStateMachineBacked` — the write could never stick. |
-| [`set`](#union-legacy-collapse-state-set){: #union-legacy-collapse-state-set } | `keyword` |  | What to write back for this clause: **every** legacy column the table touches, so the backward direction is total and canonical by construction. There is no "which of the four do I write" question left to get wrong. Values are literals, `nil`, `expr(...)` — e.g. `expr(now())`, what an `archive` transition stamps a legacy timestamp with — or `touch()` — the explicit timestamp-preservation marker. `touch()` writes `now()` only on an actual transition and preserves the stored value otherwise, which is what real triggers do and is the one declared `PutPut` violation in the whole design. Round-tripping cannot recover the original instant, so the alternative to declaring the loss is pretending it does not happen. An `expr(...)` value is a **backward-side derivation**, not an inverse: it renders through the trigger frame like every write expression, and it makes no invertibility claim — `linearity` and the round-trip obligations are unchanged. |
+| [`set`](#union-legacy-collapse-state-set){: #union-legacy-collapse-state-set } | `keyword` |  | What a write of this state stores in the legacy columns. A column it leaves out is held: an update keeps the stored value, and an insert takes the branch's `insert_through` constant, else the `:otherwise` clause's value. Values are literals, `nil` or `expr(...)`; a union branch does not take `touch()`. |
 
 
 

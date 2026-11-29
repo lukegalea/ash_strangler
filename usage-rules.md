@@ -523,7 +523,8 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
   that cannot be written. `{:extension, column}` states (beside the branch's `extension` block) hold
   what the legacy table cannot encode and are read first; at `:dual_write` a write of the column
   stores an extension state there, holding the legacy columns, and a legacy-encoded state writes its
-  `set:` and clears it. Refused, derived and unanswered values raise `BranchWriteRefused`.
+  `set:` (over any `insert_through` constant) and clears it. Refused, derived and unanswered
+  values, and an update to NULL, raise `BranchWriteRefused`.
 - A branch shows every row of its twin unless it has a `filter expr(...)` over the twin's columns;
   rows the filter excludes belong to no branch.
 - Host checks read `AshStrangler.Union.Info` (`lens_kinds/2`, `phase/2`), not the

@@ -622,8 +622,8 @@ defmodule AshStrangler.Union.Sql do
           key.from not in set_columns and (it.columns == [] or key.attribute in it.columns)
       end)
 
-    # The collapses it writes, on the terms of a plain column. A legacy column a collapse writes
-    # is written by the insert unless a `set:` constant claims it.
+    # The collapses it writes, on the terms of a plain column. A legacy column a collapse touches
+    # takes the written state's `set:`, and a `set:` constant only where that state holds it.
     collapses =
       Enum.filter(Info.collapses(b), fn c ->
         c.attribute not in skipped and (it.columns == [] or c.attribute in it.columns)
@@ -632,8 +632,10 @@ defmodule AshStrangler.Union.Sql do
     collapse_writes =
       for c <- collapses,
           column <- Info.collapse_columns(c),
-          column not in set_columns,
-          do: {column, collapse_insert_sql(b, c, column)}
+          do: {column, collapse_insert_sql(b, c, column, Keyword.fetch(it.set, column))}
+
+    constants =
+      Enum.reject(it.set, fn {column, _} -> List.keymember?(collapse_writes, column, 0) end)
 
     written =
       Enum.map(writable, & &1.name) ++
@@ -655,13 +657,13 @@ defmodule AshStrangler.Union.Sql do
 
     insert_columns =
       Enum.map(writable, &frame.({[], source_attr(b, &1.name)})) ++
-        Enum.map(it.set, fn {column, _} -> frame.({[], column}) end) ++
+        Enum.map(constants, fn {column, _} -> frame.({[], column}) end) ++
         Enum.map(json_columns, &frame.({[], &1})) ++
         Enum.map(collapse_writes, fn {column, _} -> frame.({[], column}) end)
 
     insert_values =
       Enum.map(writable, &"CAST(NEW.#{q(&1.name)} AS #{legacy_type(b, &1.name)})") ++
-        Enum.map(it.set, fn {_, value} -> Printer.literal(value) end) ++
+        Enum.map(constants, fn {_, value} -> Printer.literal(value) end) ++
         Enum.map(json_columns, &json_var(b, &1)) ++
         Enum.map(collapse_writes, fn {_, sql} -> sql end)
 
@@ -951,7 +953,7 @@ defmodule AshStrangler.Union.Sql do
   # A write is refused before anything is stored when its value is one no clause may write: a
   # `{:refuse, _}` state, with its reason; a `derived:` state; or a value no state answers, which
   # never falls through to the fallback's `set:`. An insert checks a supplied value, an update a
-  # changed one.
+  # changed one, and refuses a change to NULL; on an insert NULL is a value not supplied.
   defp collapse_guards(b, operation, %Collapse{attribute: attribute} = collapse) do
     column = "NEW.#{q(attribute)}"
     checked = if operation == :update, do: changed_sql(attribute), else: "#{column} IS NOT NULL"
@@ -972,7 +974,16 @@ defmodule AshStrangler.Union.Sql do
       "#{Printer.literal("column #{attribute} has no state ")} || #{column} || " <>
         Printer.literal(" on this branch")
 
+    null =
+      if operation == :update,
+        do:
+          "    IF #{checked} AND #{column} IS NULL THEN\n      " <>
+            refusal(b, :update, "column #{attribute} cannot be written as NULL") <>
+            "\n    END IF;\n",
+        else: ""
+
     named <>
+      null <>
       "    IF #{checked} AND #{unanswered} THEN\n      " <>
       dynamic_refusal(b, operation, reason) <> "\n    END IF;\n"
   end
@@ -985,23 +996,28 @@ defmodule AshStrangler.Union.Sql do
   defp refused_reason(_attribute, _state), do: nil
 
   # What an insert writes to a legacy column the collapse touches: the clause's `set:` value, or,
-  # where the clause holds the column (an extension state holds them all), the fallback's, as for
-  # a new shared row: a row being created has no legacy value to keep.
-  defp collapse_insert_sql(b, %Collapse{attribute: attribute} = collapse, column) do
-    fallback = Info.collapse_fallback(collapse, column)
+  # where the clause holds the column (an extension state holds them all) or no value is
+  # supplied, the insert's `set:` constant (`constant`, from `Keyword.fetch/2`), else the
+  # fallback's, as for a new shared row: a row being created has no legacy value to keep.
+  defp collapse_insert_sql(b, %Collapse{attribute: attribute} = collapse, column, constant) do
+    held =
+      case constant do
+        {:ok, value} -> Printer.literal(value)
+        :error -> set_value_sql(b, column, Info.collapse_fallback(collapse, column))
+      end
 
     arms =
       for state <- Info.collapse_clauses(collapse), Info.collapse_writes?(state), into: "" do
         value =
           case Info.collapse_write(collapse, state, column) do
-            {:set, value} -> value
-            :hold -> fallback
+            {:set, value} -> set_value_sql(b, column, value)
+            :hold -> held
           end
 
-        " WHEN #{state_literal(state.value)} THEN #{set_value_sql(b, column, value)}"
+        " WHEN #{state_literal(state.value)} THEN #{value}"
       end
 
-    "CASE NEW.#{q(attribute)}#{arms} ELSE #{set_value_sql(b, column, fallback)} END"
+    "CASE NEW.#{q(attribute)}#{arms} ELSE #{held} END"
   end
 
   # What an update writes to a legacy column the collapse touches, only when the collapsed

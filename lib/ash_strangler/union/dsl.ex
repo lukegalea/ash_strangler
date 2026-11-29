@@ -212,8 +212,86 @@ defmodule AshStrangler.Union.Dsl do
   # The strangler's own `collapse` and its `state` clauses, the same entity a facade takes
   # (`AshStrangler.Dsl.mapping_entities/0`): one decision table, printed by the union's SQL.
   # An `{:extension, :column}` state keeps its value in the extension table, read before any
-  # legacy guard; at `:dual_write` a write of the column carries each clause's `set:`.
-  @collapse Enum.find(AshStrangler.Dsl.mapping_entities(), &(&1.name == :collapse))
+  # legacy guard; at `:dual_write` a write of the column carries each clause's `set:`. Narrowed
+  # to what a branch acts on, with its own text, so the cheat sheet says what a union does: no
+  # `read_only?`, `because:` or `hit_policy` (clauses are tried in order), no obligations or
+  # diagram, a refusal raises `BranchWriteRefused`, and a `set:` takes no `touch()`.
+  @shared_collapse Enum.find(AshStrangler.Dsl.mapping_entities(), &(&1.name == :collapse))
+  @shared_state hd(Keyword.fetch!(@shared_collapse.entities, :states))
+
+  @state %{
+    @shared_state
+    | describe: """
+      One clause of a branch's `collapse`: a guard over the twin's columns, and what a write of
+      its value stores.
+      """,
+      examples: [~S|state :live, when: expr(processed == true), set: [verified: true]|],
+      schema:
+        @shared_state.schema
+        |> Keyword.update!(
+          :when,
+          &Keyword.put(&1, :doc, """
+          The guard, as an expression over the twin's columns, or `:otherwise` for the fallback
+          clause, which comes last. Required unless `representation:` says otherwise.
+          """)
+        )
+        |> Keyword.update!(
+          :representation,
+          &Keyword.put(&1, :doc, """
+          The answer for a state the legacy table cannot hold. One of:
+
+            * `{:extension, :column}`: the value lives in `column` of the union's extension
+              table, added implicitly and typed as the collapsed column. It is read before any
+              legacy guard; a write stores it there and holds the legacy columns. No `when:` and
+              no `set:`.
+
+            * `{:refuse, reason: "..."}`: a write of the state raises `BranchWriteRefused` with
+              the reason. Never read; no `when:` and no `set:`.
+
+            * `{:lossy, to: :state, loss: "..."}`: a write of the state applies the `set:` of the
+              `to:` state's clause that has one. Never read; no `when:`.
+          """)
+        )
+        |> Keyword.update!(
+          :set,
+          &Keyword.put(&1, :doc, """
+          What a write of this state stores in the legacy columns. A column it leaves out is
+          held: an update keeps the stored value, and an insert takes the branch's
+          `insert_through` constant, else the `:otherwise` clause's value. Values are literals,
+          `nil` or `expr(...)`; a union branch does not take `touch()`.
+          """)
+        )
+  }
+
+  @collapse %{
+    @shared_collapse
+    | describe: """
+      A column read from the twin's columns through a decision table, and written back through
+      it at `:dual_write`: the `state` clauses of a `strangler.source` collapse.
+
+      The view reads each `{:extension, column}` state first, from the extension table (the
+      branch needs an `extension` block), then the `when:` guards in declared order, then
+      `:otherwise`. A write of the column, through an insert naming the branch or an update
+      that changes it, stores an extension state in the extension table and holds the legacy
+      columns; a legacy-encoded state writes its `set:` and clears the extension state. A
+      refused, `derived:` or unanswered value, and an update to NULL, raise
+      `BranchWriteRefused`. An insert that leaves the column out writes the `insert_through`
+      constants, else the `:otherwise` clause's `set:`.
+      """,
+      examples: [
+        """
+        collapse :stage do
+          state :drafting, representation: {:extension, :stage_state}
+          state :closed, representation: {:refuse, reason: "north closes its own rows"}
+          state :archived, when: expr(not is_nil(archived)), derived: true
+          state :live, when: expr(processed == true), set: [verified: true]
+          state :drafting, when: :otherwise, set: [processed: false]
+        end
+        """
+      ],
+      entities: [states: [@state]],
+      schema: Keyword.drop(@shared_collapse.schema, [:hit_policy, :read_only?, :because])
+  }
 
   @refuse_delete %Spark.Dsl.Entity{
     name: :refuse_delete,

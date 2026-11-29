@@ -572,15 +572,19 @@ defmodule AshStrangler.UnionVerifierTest do
     end
 
     test "read_only?, because: and hit_policy, which a branch does not act on, are not options of its collapse" do
-      for option <- [~s|read_only? true\nbecause "north writes it"|, "hit_policy :unique"] do
+      for {option, refused} <- [
+            {~s|read_only? true\nbecause "north writes it"|, "read_only?/1"},
+            {"hit_policy :unique", "hit_policy/1"}
+          ] do
         stage = String.replace(@stage, "collapse :stage do", "collapse :stage do\n#{option}")
 
         error =
-          assert_raise Spark.Error.DslError, fn ->
+          assert_raise ExUnit.AssertionError, fn ->
             probe(collapse_union(stage <> "\nextension [:note]"))
           end
 
-        assert Exception.message(error) =~ "unknown options"
+        assert error.message =~ "probe did not compile"
+        assert error.message =~ "undefined function #{refused}"
       end
     end
   end
