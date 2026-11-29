@@ -685,8 +685,12 @@ defmodule AshStrangler.UnionWriteTest do
       )
 
     cond do
-      waiting > 0 -> :ok
-      tries == 0 -> flunk("no statement on #{relation} waited for a lock")
+      waiting > 0 ->
+        :ok
+
+      tries == 0 ->
+        flunk("no statement on #{relation} waited for a lock")
+
       true ->
         Process.sleep(10)
         await_lock_wait!(conn, relation, tries - 1)
@@ -748,7 +752,10 @@ defmodule AshStrangler.UnionWriteTest do
           table: @identity_table <> ~S|, metadata jsonb NOT NULL DEFAULT '{"schema": 2}'|
         )
 
-      q!("INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'ada', '#{member(7)}')")
+      q!(
+        "INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'ada', '#{member(7)}')"
+      )
+
       q!("INSERT INTO #{view} (__branch, display) VALUES ('north', 'bo')")
 
       assert metadata!(table) == [%{"memberId" => 7, "schema" => 2}, %{"schema" => 2}]
@@ -783,7 +790,7 @@ defmodule AshStrangler.UnionWriteTest do
     end
 
     test "a value that does not decode, a NULL element and an undeclared expression are refused" do
-      {view, table, _} = json_install!(seed: ~S|1, 'ada', '{"memberId": 7}'|)
+      {view, table, _} = json_install!(seed: ~S|100, 'ada', '{"memberId": 7}'|)
 
       assert_raise Postgrex.Error, ~r/not a key of this kind/, fn ->
         q!("UPDATE #{view} SET member = gen_random_uuid()")
@@ -854,7 +861,9 @@ defmodule AshStrangler.UnionWriteTest do
               Postgrex.query!(legacy, "COMMIT", [])
             end)
 
-          input = refused!(fn -> TestRepo.query!("UPDATE #{view} SET member = '#{member(9)}'") end)
+          input =
+            refused!(fn -> TestRepo.query!("UPDATE #{view} SET member = '#{member(9)}'") end)
+
           Task.await(commit)
 
           assert input["reason"] ==
