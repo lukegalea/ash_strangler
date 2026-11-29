@@ -708,6 +708,19 @@ defmodule AshStrangler.UnionWriteTest do
       refute Map.has_key?(metadata, "count")
     end
 
+    test "an insert through the branch keeps the legacy column's default and its other keys" do
+      {view, table, _} =
+        json_install!(
+          seed: nil,
+          table: @identity_table <> ~S|, metadata jsonb NOT NULL DEFAULT '{"schema": 2}'|
+        )
+
+      q!("INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'ada', '#{member(7)}')")
+      q!("INSERT INTO #{view} (__branch, display) VALUES ('north', 'bo')")
+
+      assert metadata!(table) == [%{"memberId" => 7, "schema" => 2}, %{"schema" => 2}]
+    end
+
     test "an update sets only the keys whose column changed, and keeps every other key" do
       {view, table, _} =
         json_install!(seed: ~S|1, 'ada', '{"memberId": 7, "label": "a", "other": "kept"}'|)
