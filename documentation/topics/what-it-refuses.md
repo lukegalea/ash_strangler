@@ -1249,7 +1249,11 @@ announce that something changed and say nothing about what.
 least one legacy branch and exactly one owned branch; unique column, branch and key
 names; a branch twin that is a twin and reads only its own columns; exactly one
 supported `key` per branch and every column answered once; no two columns mapped
-from one legacy column on a `:dual_write` branch; and no two branches sharing a key
+from one legacy column on a `:dual_write` branch; a `json_key` that reads a jsonb
+column, with a kind the registry declares, of one part, and no `type: :text` on a
+packed key; on a `:dual_write` branch, one `json_key` per key of a jsonb column, and
+no plain `map` of a jsonb column whose keys a `json_key` writes (an atom `from` or a
+bare `expr(column)` alike); and no two branches sharing a key
 namespace, whose ids would collide, unless each names the other in `shares_key_with`
 (a one-sided declaration is refused, naming both branches, and so is one naming the
 branch itself, an unknown branch or a branch keyed in another namespace). Each
