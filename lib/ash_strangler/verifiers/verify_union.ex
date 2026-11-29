@@ -581,8 +581,12 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
           []
       end)
 
+    # Every plain `map` the trigger writes: an atom `from`, or an expression that is a bare reference.
     beside =
-      for %MapEntry{attribute: attribute, from: from} <- plain,
+      for %MapEntry{attribute: attribute} <- mappings,
+          attribute not in not_written,
+          from = mapping_source(branch, attribute),
+          from != nil,
           writers = for(%JsonKey{from: ^from, attribute: a} <- json, do: a),
           writers != [] do
         "column #{inspect(attribute)} is mapped from #{inspect(from)}, whose keys json_key " <>
