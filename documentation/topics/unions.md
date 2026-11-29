@@ -156,6 +156,51 @@ a `:dual_write` branch the compiler holds each key to one `json_key`, and refuse
 of a jsonb column whose keys a `json_key` writes. `lens_kinds/2` reports the column as an
 `:expression`.
 
+## A state the legacy table cannot hold
+
+A host's state machine often runs over a column the legacy table encodes in a few flags: a visit is
+`booked`, `seen` or `cancelled` from `seen_at` and `cancelled_at`, while the host also has a
+`triaged` the legacy table has no encoding for. A `map` expression reads the flags, but it cannot
+be written, and it cannot read the extension table. A `collapse` is the same decision table a
+`strangler.source` takes (`documentation/topics/state-machines-over-collapse.md`), on the branch:
+
+```elixir
+legacy :south do
+  ...
+  extension [:notes]
+
+  collapse :status do
+    state :triaged, representation: {:extension, :status_state}
+    state :cancelled, when: expr(not is_nil(cancelled_at)), derived: true
+    state :seen, when: expr(not is_nil(seen_at)), set: [seen_at: expr(now())]
+    state :booked, when: :otherwise, set: [seen_at: nil]
+  end
+end
+```
+
+The view reads an extension state first, from a column of the extension table (`status_state`,
+typed as the column it holds), then the `when:` guards over the twin's columns in order, then
+`:otherwise`. A row no write has put in an extension state reads what the same guards read as a
+`map` expression. An extension state needs the branch's `extension` block.
+
+At `:dual_write`, an insert through the branch and an update that changes the column write it back,
+and an update that leaves it alone writes nothing:
+
+- an extension state is stored in the extension table, and the legacy columns are held: an update
+  keeps their stored values, and an insert takes the branch's `insert_through` constants, else
+  the `:otherwise` clause's `set:`;
+- a legacy-encoded state writes its `set:` columns, holds the ones it leaves out, and clears the
+  extension state, which is storage, not history;
+- a `{:refuse, reason: ...}` state, a `derived:` state and a value no state answers are refused
+  with `BranchWriteRefused`, so a write never falls through to the fallback's `set:`; a `{:lossy,
+  to:, loss:}` state writes its `to:` state's `set:`.
+
+A value may be answered twice, as an extension state and by a legacy guard or `:otherwise`: the
+read takes the extension state first, and a write takes the first clause in declared order. A
+legacy column every clause that takes a write holds is never assigned. On a `:dual_write` branch
+the compiler refuses a legacy column that a `collapse` writes and another mapping writes too, and
+a `touch()` in a `set:`. `lens_kinds/2` reports the column as an `:expression`.
+
 ## What is generated
 
 In order: the owned table (`"<view>_owned"` unless `owned` names one), a key
@@ -187,8 +232,8 @@ use the legacy index" below.
 
 Insert lands in the owned branch by default, and the trigger returns the row it
 stored, so `RETURNING` carries the key and every default. In `:dual_write`, an
-update writes the columns the branch renames (`map :x, from: :column`) and the keys
-of its `json_key` columns, and refuses a changed column that has no legacy column
+update writes the columns the branch renames (`map :x, from: :column`), the keys
+of its `json_key` columns and its `collapse` columns (see above), and refuses a changed column that has no legacy column
 behind it (an expression, a constant or an unmapped column), and one read from a
 legacy column that forms the key. Each value is cast to the legacy column's own
 type. Only a column whose value differs from the
@@ -205,7 +250,7 @@ the branch is at `:dual_write` and declares `insert_through`. Naming the branch
 is the host's per-row choice; nothing else changes. The legacy table allocates
 its own key (whatever default its schema carries — the route writes no key
 column), the trigger inserts the legacy row with the branch's plain `map`
-columns, its `json_key` columns and the `set:` constants, upserts `extension` columns
+columns, its `json_key` columns, its `collapse` columns and the `set:` constants, upserts `extension` columns
 into the extension
 table under the key the new row derives, and returns the view row of that key:
 `RETURNING` carries the key and every default, with `__branch` naming the legacy

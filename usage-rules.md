@@ -517,6 +517,12 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
   update rewrites only the keys whose column changed, keeping every other key. A packed value that
   is not a key of its kind fails `not a key of this kind`; a NULL list element, and a stored value
   that is not a JSON object, are refused (`BranchWriteRefused`).
+- A column read from legacy flags that a host's state machine moves is a `collapse :col do state ...
+  end` on the branch, the same decision table as a `strangler.source`, never a `map` expression
+  that cannot be written. `{:extension, column}` states (beside the branch's `extension` block) hold
+  what the legacy table cannot encode and are read first; at `:dual_write` a write of the column
+  stores an extension state there, holding the legacy columns, and a legacy-encoded state writes its
+  `set:` and clears it. Refused, derived and unanswered values raise `BranchWriteRefused`.
 - A branch shows every row of its twin unless it has a `filter expr(...)` over the twin's columns;
   rows the filter excludes belong to no branch.
 - Host checks read `AshStrangler.Union.Info` (`lens_kinds/2`, `phase/2`), not the
@@ -525,7 +531,8 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
   carry rule: nothing at `:read_from_new` with a `deferred` or `legacy_only`
   column, or a column only another module maps. Two union columns never map from
   one legacy column on a `:dual_write` branch, except `json_key`s that write
-  different keys of it. See `documentation/topics/unions.md`.
+  different keys of it; a legacy column a `collapse` writes has no other writer. See
+  `documentation/topics/unions.md`.
 
 ## Derived rows, tenants and obligations
 

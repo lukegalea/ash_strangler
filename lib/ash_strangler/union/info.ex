@@ -12,7 +12,8 @@ defmodule AshStrangler.Union.Info do
 
     * `:column`: a bare column of the branch's twin;
     * `:expression`: an expression over the twin's columns (a `json_key` is one,
-      written back into its jsonb column at `:dual_write`);
+      written back into its jsonb column at `:dual_write`, and so is a `collapse`,
+      written back through its clauses' `set:` and its extension states);
     * `:constant`: a literal;
     * `:null`: an unmapped column;
     * `:extension`: a column stored in the union's extension table;
@@ -20,6 +21,8 @@ defmodule AshStrangler.Union.Info do
 
   `twin_derived?/1` is true for `:column` and `:expression`.
   """
+
+  alias AshStrangler.Collapse
 
   alias AshStrangler.Union.{
     Column,
@@ -188,6 +191,96 @@ defmodule AshStrangler.Union.Info do
   @spec json_keys(Legacy.t()) :: [JsonKey.t()]
   def json_keys(%Legacy{mappings: mappings}), do: for(%JsonKey{} = key <- mappings, do: key)
 
+  @doc "The columns a branch reads through a `collapse` decision table."
+  @spec collapses(Legacy.t()) :: [Collapse.t()]
+  def collapses(%Legacy{mappings: mappings}), do: for(%Collapse{} = c <- mappings, do: c)
+
+  @doc """
+  The extension columns a branch's collapses keep their `{:extension, column}` states in, as
+  `{column, attribute}`: each is typed as its collapse's attribute, and holds the state's value.
+  """
+  @spec extension_state_columns(Legacy.t()) :: [{atom(), atom()}]
+  def extension_state_columns(%Legacy{} = branch) do
+    for %Collapse{attribute: attribute, states: states} <- collapses(branch),
+        column <- Enum.uniq(for(%{representation: {:extension, c}} <- states, do: c)),
+        do: {column, attribute}
+  end
+
+  @doc "The legacy columns a collapse touches: every column one of its clauses' `set:` names."
+  @spec collapse_columns(Collapse.t()) :: [atom()]
+  def collapse_columns(%Collapse{states: states}),
+    do: states |> Enum.flat_map(&Keyword.keys(&1.set || [])) |> Enum.uniq()
+
+  @doc """
+  The clause that takes a write of each value: the first in declared order. A later clause for
+  the same value only reads, so a value may be an extension state and the legacy fallback at once.
+  """
+  @spec collapse_clauses(Collapse.t()) :: [Collapse.State.t()]
+  def collapse_clauses(%Collapse{states: states}), do: Enum.uniq_by(states, & &1.value)
+
+  @doc "Whether a clause takes a write: every clause but a `{:refuse, _}` and a `derived:` one."
+  @spec collapse_writes?(Collapse.State.t()) :: boolean()
+  def collapse_writes?(%{representation: {:refuse, _}}), do: false
+  def collapse_writes?(%{derived: true}), do: false
+  def collapse_writes?(_state), do: true
+
+  @doc """
+  What a clause writes to a legacy column: `{:set, value}` from its `set:` (a lossy state's from
+  its `to:` state), or `:hold` where it leaves the column out. An extension state holds them all.
+  """
+  @spec collapse_write(Collapse.t(), Collapse.State.t(), atom()) :: {:set, term()} | :hold
+  def collapse_write(_collapse, %{representation: {:extension, _}}, _column), do: :hold
+
+  def collapse_write(collapse, %{representation: {:lossy, to, _loss}}, column) do
+    case Enum.find(collapse.states, &(&1.value == to)) do
+      nil -> :hold
+      state -> collapse_write(collapse, state, column)
+    end
+  end
+
+  def collapse_write(_collapse, %{set: set}, column) do
+    case Keyword.fetch(set || [], column) do
+      {:ok, value} -> {:set, value}
+      :error -> :hold
+    end
+  end
+
+  @doc "The `:otherwise` clause's `set:` value for a legacy column, or `nil`: what a new row holds."
+  @spec collapse_fallback(Collapse.t(), atom()) :: term()
+  def collapse_fallback(%Collapse{states: states}, column) do
+    case Enum.find(states, &(&1.when == :otherwise)) do
+      %{set: set} when is_list(set) -> Keyword.get(set, column)
+      _state -> nil
+    end
+  end
+
+  @doc """
+  The legacy columns a branch's collapses write: on an update, each column set by a clause that
+  takes a write; on an insert through the branch, each column they touch that `insert_through`
+  does not set to a constant.
+  """
+  @spec collapse_writes(Legacy.t()) :: [atom()]
+  def collapse_writes(%Legacy{} = branch) do
+    constants =
+      case insert_through(branch) do
+        nil -> :no_insert
+        it -> Keyword.keys(it.set)
+      end
+
+    for collapse <- collapses(branch),
+        column <- collapse_columns(collapse),
+        set_by_a_clause?(collapse, column) or
+          (constants != :no_insert and column not in constants),
+        uniq: true,
+        do: column
+  end
+
+  defp set_by_a_clause?(collapse, column) do
+    Enum.any?(collapse_clauses(collapse), fn state ->
+      collapse_writes?(state) and match?({:set, _}, collapse_write(collapse, state, column))
+    end)
+  end
+
   @doc "The reason a branch refuses deletes at `:dual_write`, or `nil`."
   @spec refuse_delete(Legacy.t()) :: String.t() | nil
   def refuse_delete(%Legacy{write_rules: rules}),
@@ -214,7 +307,12 @@ defmodule AshStrangler.Union.Info do
 
   @doc "Whether any live branch keeps columns in the extension table."
   @spec extension?(module() | Spark.Dsl.t()) :: boolean()
-  def extension?(union), do: Enum.any?(live_branches(union), &(extension_columns(&1) != []))
+  def extension?(union),
+    do:
+      Enum.any?(
+        live_branches(union),
+        &(extension_columns(&1) != [] or extension_state_columns(&1) != [])
+      )
 
   @doc "Whether a lens kind reads the branch's twin."
   @spec twin_derived?(kind() | :key) :: boolean()
@@ -235,6 +333,8 @@ defmodule AshStrangler.Union.Info do
   defp put_kind(%TenantKey{attribute: attribute}, acc), do: Map.put(acc, attribute, :expression)
 
   defp put_kind(%JsonKey{attribute: attribute}, acc), do: Map.put(acc, attribute, :expression)
+
+  defp put_kind(%Collapse{attribute: attribute}, acc), do: Map.put(acc, attribute, :expression)
 
   defp put_kind(%Constant{attribute: attribute}, acc), do: Map.put(acc, attribute, :constant)
 

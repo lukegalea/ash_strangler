@@ -11,10 +11,14 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
       key or `__branch`;
     * a branch's twin is a twin, and everything a branch reads is a column of it;
     * a `json_key` reads a jsonb column of the twin, and the kind it packs a key of has one part;
+    * a `collapse` passes the representation rules of a `strangler.source` collapse, with its
+      extension states only beside the branch's `extension` block, its guards and `set:` over the
+      twin's columns, and its state columns apart from the declared ones;
     * a branch has exactly one `key`, a supported strategy over twin columns,
       and answers every column exactly once (`map`, `constant` or `unmapped`);
     * on a `:dual_write` branch no two columns map from one legacy column, no two `json_key`s
-      write one key, and no `map` reads a jsonb column whose keys a `json_key` writes;
+      write one key, no `map` reads a jsonb column whose keys a `json_key` writes, and no legacy
+      column a `collapse` writes has another writer;
     * two branches share a key namespace (their ids could collide) only when
       each names the other in `shares_key_with`; a declaration names another
       legacy branch of the union whose key is in the same namespace.
@@ -24,8 +28,9 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
 
   use Spark.Dsl.Verifier
 
-  alias AshStrangler.{Expr, KeyKind, KeyKinds, Twin}
+  alias AshStrangler.{Collapse, Expr, KeyKind, KeyKinds, Twin}
   alias AshStrangler.Sql.Printer
+  alias AshStrangler.Verifiers.VerifyCollapseRepresentation
 
   alias AshStrangler.Union.{
     Constant,
@@ -119,6 +124,7 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
         key_problems(branch, key) ++
           mapping_problems(branch, columns) ++
           json_key_problems(branch) ++
+          collapse_problems(branch, columns) ++
           write_rule_problems(branch, columns) ++
           insert_through_problems(branch, columns, key) ++
           shared_source_problems(branch) ++ definer_problems(branch, definer?),
@@ -160,6 +166,7 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
         %Constant{attribute: a} -> [a]
         %TenantKey{attribute: a} -> [a]
         %JsonKey{attribute: a} -> [a]
+        %Collapse{attribute: a} -> [a]
         %Unmapped{attributes: as} -> as
         %Extension{attributes: as} -> as
       end)
@@ -177,6 +184,19 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
 
         %JsonKey{from: from} ->
           missing(branch.twin, [from], "json_key")
+
+        %Collapse{attribute: a, states: states} ->
+          missing(
+            branch.twin,
+            for(
+              %{when: guard} <- states,
+              guard not in [nil, :otherwise],
+              {[], c} <- Expr.refs(guard),
+              uniq: true,
+              do: c
+            ),
+            "collapse #{inspect(a)}"
+          )
 
         _ ->
           []
@@ -215,6 +235,59 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
           ],
         problem != nil,
         do: problem
+  end
+
+  # A collapse is checked as a `strangler.source` collapse is, with the branch as the holder of
+  # the extension block; it writes only twin columns, takes no `touch()` (a union write has no
+  # timestamp-preserving node), and keeps its extension states in columns of its own.
+  defp collapse_problems(branch, columns) do
+    declared_extension? = Info.extension_columns(branch) != []
+    collapses = Info.collapses(branch)
+    attrs = Twin.columns(branch.twin)
+
+    states_held =
+      for {column, attributes} <-
+            branch
+            |> Info.extension_state_columns()
+            |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)),
+          problem <- [
+            if(column in columns,
+              do:
+                "collapse #{inspect(hd(attributes))} keeps its extension states in #{inspect(column)}, which is a declared column"
+            ),
+            if(match?([_, _ | _], attributes),
+              do:
+                "collapses #{Enum.map_join(attributes, ", ", &inspect/1)} all keep extension states in #{inspect(column)}"
+            )
+          ],
+          problem != nil,
+          do: problem
+
+    List.flatten([
+      for(
+        c <- collapses,
+        do: VerifyCollapseRepresentation.collapse_errors(c, declared_extension?, "the branch")
+      ),
+      for(
+        %Collapse{attribute: a, states: states} <- collapses,
+        %{set: set, value: value} <- states,
+        {column, set_value} <- set || [],
+        problem <- [
+          if(column not in attrs,
+            do:
+              "collapse #{inspect(a)} writes #{inspect(column)}, which #{inspect(branch.twin)} does not have"
+          ),
+          if(AshStrangler.Dsl.Combinators.touch?(set_value),
+            do:
+              "collapse #{inspect(a)}: state #{inspect(value)} sets #{inspect(column)} to `touch()`, which a union branch does not write"
+          )
+        ],
+        problem != nil,
+        uniq: true,
+        do: problem
+      ),
+      states_held
+    ])
   end
 
   defp kind_problem(_at, %JsonKey{kind: nil}), do: nil
@@ -357,6 +430,9 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
       source in set_columns ->
         "`insert_through` names #{inspect(a)}, which `set:` gives a constant on every insert"
 
+      Enum.any?(Info.collapses(branch), &(&1.attribute == a)) ->
+        []
+
       is_nil(source) ->
         "`insert_through` names #{inspect(a)}, which has no legacy column to write"
 
@@ -465,7 +541,7 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
 
   # A dual-write update SETs each legacy column once; two columns mapped from one cannot both be
   # written. A jsonb column a `json_key` writes takes no plain `map` writer, and each of its keys
-  # one `json_key`.
+  # one `json_key`. A legacy column a `collapse` writes has no other writer.
   defp shared_source_problems(%{phase: :dual_write, mappings: mappings} = branch) do
     not_written = Info.not_written_back(branch)
 
@@ -514,7 +590,42 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
           "a :dual_write update cannot set the column and its keys at once"
       end
 
-    shared ++ same_key ++ beside
+    collapse_writers =
+      for c <- Info.collapses(branch),
+          c.attribute not in not_written,
+          column <- Info.collapse_columns(c),
+          do: {column, c.attribute}
+
+    collapse_shared =
+      for {column, collapse} <- collapse_writers,
+          problem <-
+            for(
+              %MapEntry{attribute: a, from: ^column} <- plain,
+              do:
+                "collapse #{inspect(collapse)} writes #{inspect(column)}, which column #{inspect(a)} is also mapped from"
+            ) ++
+              for(
+                %JsonKey{attribute: a, from: ^column} <- json,
+                do:
+                  "collapse #{inspect(collapse)} writes #{inspect(column)}, whose keys json_key #{inspect(a)} writes"
+              ),
+          do: problem
+
+    two_collapses =
+      collapse_writers
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Enum.flat_map(fn
+        {column, [_, _ | _] = collapses} ->
+          [
+            "collapses #{Enum.map_join(collapses, ", ", &inspect/1)} all write #{inspect(column)}, " <>
+              "which a :dual_write write cannot set twice"
+          ]
+
+        _ ->
+          []
+      end)
+
+    shared ++ same_key ++ beside ++ collapse_shared ++ two_collapses
   end
 
   defp shared_source_problems(_branch), do: []

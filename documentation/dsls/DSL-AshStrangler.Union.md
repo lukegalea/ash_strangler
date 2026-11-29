@@ -18,6 +18,8 @@ One canonical relation, a view over legacy branches and an owned branch.
    * constant
    * tenant_of
    * json_key
+   * collapse
+     * state
    * unmapped
    * extension
    * not_written_back
@@ -90,9 +92,9 @@ legacy name
 A legacy branch: rows that live in a twin's relation. Its `phase` is its
 own. In `:read_from_legacy` a write that would land on the branch is refused
 with `refused_because`. In `:dual_write` an update or delete of one of its
-rows is carried to the legacy table (renamed columns and `json_key` columns
-only), and an insert naming it lands in the legacy table when it declares
-`insert_through`.
+rows is carried to the legacy table (renamed columns, `json_key` columns and
+`collapse` columns only), and an insert naming it lands in the legacy table
+when it declares `insert_through`.
 In `:read_from_new` and `:decommissioned` the branch has left the view: its
 rows now live in the owned table.
 
@@ -103,6 +105,8 @@ rows now live in the owned table.
  * [constant](#union-legacy-constant)
  * [tenant_of](#union-legacy-tenant_of)
  * [json_key](#union-legacy-json_key)
+ * [collapse](#union-legacy-collapse)
+   * state
  * [unmapped](#union-legacy-unmapped)
  * [extension](#union-legacy-extension)
  * [not_written_back](#union-legacy-not_written_back)
@@ -345,6 +349,115 @@ json_key :labels, from: :metadata, key: "labels", type: :text, list?: true
 
 Target: `AshStrangler.Union.JsonKey`
 
+### union.legacy.collapse
+```elixir
+collapse attribute
+```
+
+
+Several legacy columns collapsed into one attribute by a decision table.
+
+The four-columns-into-one-lifecycle case, which 0.1 could only express as an
+irreversible `CASE` — its own README conceded as much, with *"Four legacy
+columns with no single inverse. Supply `to:`/`into:` before enabling
+dual-write"*, which was an invitation to write the bug this design refuses.
+
+From one block: the forward `CASE` for the view, the backward multi-column
+assignment for the trigger, the reverse-view columns, the diagram's fan-in,
+and four of the obligations in `AshStrangler.Obligations`.
+
+
+### Nested DSLs
+ * [state](#union-legacy-collapse-state)
+
+
+### Examples
+```
+collapse :status do
+  hit_policy :first
+
+  state :archived,  when: expr(is_deleted),
+                    set: [is_deleted: true,  cancelled_at: nil,     approved_at: nil]
+  state :cancelled, when: expr(not is_nil(cancelled_at)),
+                    set: [is_deleted: false, cancelled_at: touch(), approved_at: nil]
+  state :active,    when: expr(not is_nil(approved_at)),
+                    set: [is_deleted: false, cancelled_at: nil,     approved_at: touch()]
+  state :pending,   when: :otherwise,
+                    set: [is_deleted: false, cancelled_at: nil,     approved_at: nil]
+end
+
+```
+
+
+
+### Arguments
+
+| Name | Type | Default | Docs |
+|------|------|---------|------|
+| [`attribute`](#union-legacy-collapse-attribute){: #union-legacy-collapse-attribute .spark-required} | `atom` |  |  |
+### Options
+
+| Name | Type | Default | Docs |
+|------|------|---------|------|
+| [`hit_policy`](#union-legacy-collapse-hit_policy){: #union-legacy-collapse-hit_policy } | `:first \| :unique` | `:first` | DMN's hit policies, and they mean different things to the verifier. - `:first` — clauses are tried in order and the first match wins, so   overlap is legal and only an *unreachable* clause is an error. - `:unique` — no two clauses may overlap at all. Stricter, and worth it   when the clauses are meant to be independent facts rather than an   ordered cascade, because then an overlap is a modelling mistake rather   than a precedence. |
+| [`read_only?`](#union-legacy-collapse-read_only?){: #union-legacy-collapse-read_only? } | `boolean` | `false` | Opt out of the write direction. This is **not** the declaration `writable?` used to be. Writability is derived: a mapping whose reverse can be constructed is writable, and saying `read_only? true` about one is refused rather than believed — a mapping that claims "not decomposable" about something perfectly decomposable is prose drifting from fact, and 0.1 had exactly that in its own fixtures. Requires `because:`, because that text is quoted verbatim in the runtime error raised when something tries to write the attribute. It is the message somebody reads at 3am, not documentation. |
+| [`because`](#union-legacy-collapse-because){: #union-legacy-collapse-because } | `String.t` |  | Why this mapping has no write direction. Required when `read_only? true`, and **forbidden** otherwise. |
+
+
+### union.legacy.collapse.state
+```elixir
+state value
+```
+
+
+One clause of a `collapse`: a forward guard and a backward assignment.
+
+This is Sparcl's `case … of { p → e with e′ }` (rule **T-RCase**, ICFP 2020)
+and HOBiT's bidirectional `case` (ESOP 2018) — each branch carries both
+directions, which is what makes the whole table invertible.
+
+
+
+
+### Examples
+```
+state :cancelled,
+  when: expr(not is_nil(cancelled_at)),
+  set: [is_deleted: false, cancelled_at: touch(), approved_at: nil]
+
+```
+
+
+
+### Arguments
+
+| Name | Type | Default | Docs |
+|------|------|---------|------|
+| [`value`](#union-legacy-collapse-state-value){: #union-legacy-collapse-state-value .spark-required} | `any` |  | The attribute value this clause produces. |
+### Options
+
+| Name | Type | Default | Docs |
+|------|------|---------|------|
+| [`when`](#union-legacy-collapse-state-when){: #union-legacy-collapse-state-when } | `:otherwise \| any` |  | The guard, as an expression over legacy columns, or `:otherwise` for the fallback clause. Required unless `representation:` says otherwise — an extension state is read from the extension table and has no legacy guard, and `{:refuse, _}` and `{:lossy, _}` states are never forward-producible. Exactly one clause may be `:otherwise` and it must be last — a guard after the fallback can never be reached, which the DMN literature calls a masked rule and `AshStrangler.Obligations` reports as one. |
+| [`representation`](#union-legacy-collapse-state-representation){: #union-legacy-collapse-state-representation } | `any` |  | The declared answer for a state the legacy schema cannot represent. One of:   * `{:extension, :column}` — the value lives in the extension table,     in a column added implicitly. The forward direction reads     `ext."column"` before any legacy guard; the backward direction     writes the extension column and leaves the legacy columns     untouched. No `when:` and no `set:` — there is no legacy encoding     to guard on or write to.   * `{:refuse, reason: "..."}` — a write to this state aborts the     transaction with `ERRCODE P0001` and the reason quoted verbatim.     Refused while the legacy side is authoritative. Never     forward-producible; no `when:` and no `set:`.   * `{:lossy, to: :state, loss: "..."}` — reads collapse to the `to:`     state; a write to it applies the `to:` state's `set:` values. The     `loss:` text is surfaced verbatim by `mix ash_strangler.check`     under "Declared losses". Never forward-producible; no `when:`. |
+| [`derived`](#union-legacy-collapse-state-derived){: #union-legacy-collapse-state-derived } | `boolean` | `false` | The state is a FUNCTION of legacy data — time-nondeterministic guards allowed (`expr(expiry_date < fragment("CURRENT_DATE"))`), because the expression renders in the view's SELECT and never in a generated column. Forward-only: no `set:` (there is nothing to write back — the state was never stored), and the backward direction never produces it. A machine transition whose `to:` is a derived state is refused by `VerifyStateMachineBacked` — the write could never stick. |
+| [`set`](#union-legacy-collapse-state-set){: #union-legacy-collapse-state-set } | `keyword` |  | What to write back for this clause: **every** legacy column the table touches, so the backward direction is total and canonical by construction. There is no "which of the four do I write" question left to get wrong. Values are literals, `nil`, `expr(...)` — e.g. `expr(now())`, what an `archive` transition stamps a legacy timestamp with — or `touch()` — the explicit timestamp-preservation marker. `touch()` writes `now()` only on an actual transition and preserves the stored value otherwise, which is what real triggers do and is the one declared `PutPut` violation in the whole design. Round-tripping cannot recover the original instant, so the alternative to declaring the loss is pretending it does not happen. An `expr(...)` value is a **backward-side derivation**, not an inverse: it renders through the trigger frame like every write expression, and it makes no invertibility claim — `linearity` and the round-trip obligations are unchanged. |
+
+
+
+
+
+### Introspection
+
+Target: `AshStrangler.Collapse.State`
+
+
+
+
+### Introspection
+
+Target: `AshStrangler.Collapse`
+
 ### union.legacy.unmapped
 ```elixir
 unmapped attributes
@@ -497,10 +610,10 @@ At `:dual_write`, an insert naming this branch (`NEW."__branch" = '<branch>'`) l
 legacy table. The legacy table allocates its own key, so the trigger inserts the legacy row,
 then returns the view row of that key, and `RETURNING` carries the key and every default.
 The insert writes the branch's plain `map` columns (the columns a `:dual_write` update
-writes, minus the ones read from a legacy column that forms the key) and its `json_key`
-columns, upserts `extension` columns into the extension table, and refuses a supplied value
-for a column it cannot write (an expression, a constant, an unmapped column, a
-`not_written_back` column, the key).
+writes, minus the ones read from a legacy column that forms the key), its `json_key`
+columns and its `collapse` columns, upserts `extension` columns into the extension table,
+and refuses a supplied value for a column it cannot write (an expression, a constant, an
+unmapped column, a `not_written_back` column, the key).
 Without it, an insert naming the branch is refused and inserts land in the owned branch.
 
 
@@ -622,10 +735,10 @@ At `:dual_write`, an insert naming this branch (`NEW."__branch" = '<branch>'`) l
 legacy table. The legacy table allocates its own key, so the trigger inserts the legacy row,
 then returns the view row of that key, and `RETURNING` carries the key and every default.
 The insert writes the branch's plain `map` columns (the columns a `:dual_write` update
-writes, minus the ones read from a legacy column that forms the key) and its `json_key`
-columns, upserts `extension` columns into the extension table, and refuses a supplied value
-for a column it cannot write (an expression, a constant, an unmapped column, a
-`not_written_back` column, the key).
+writes, minus the ones read from a legacy column that forms the key), its `json_key`
+columns and its `collapse` columns, upserts `extension` columns into the extension table,
+and refuses a supplied value for a column it cannot write (an expression, a constant, an
+unmapped column, a `not_written_back` column, the key).
 Without it, an insert naming the branch is refused and inserts land in the owned branch.
 
 

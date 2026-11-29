@@ -209,6 +209,12 @@ defmodule AshStrangler.Union.Dsl do
     schema: [attributes: [type: {:list, :atom}, required: true]]
   }
 
+  # The strangler's own `collapse` and its `state` clauses, the same entity a facade takes
+  # (`AshStrangler.Dsl.mapping_entities/0`): one decision table, printed by the union's SQL.
+  # An `{:extension, :column}` state keeps its value in the extension table, read before any
+  # legacy guard; at `:dual_write` a write of the column carries each clause's `set:`.
+  @collapse Enum.find(AshStrangler.Dsl.mapping_entities(), &(&1.name == :collapse))
+
   @refuse_delete %Spark.Dsl.Entity{
     name: :refuse_delete,
     describe: """
@@ -227,10 +233,10 @@ defmodule AshStrangler.Union.Dsl do
     legacy table. The legacy table allocates its own key, so the trigger inserts the legacy row,
     then returns the view row of that key, and `RETURNING` carries the key and every default.
     The insert writes the branch's plain `map` columns (the columns a `:dual_write` update
-    writes, minus the ones read from a legacy column that forms the key) and its `json_key`
-    columns, upserts `extension` columns into the extension table, and refuses a supplied value
-    for a column it cannot write (an expression, a constant, an unmapped column, a
-    `not_written_back` column, the key).
+    writes, minus the ones read from a legacy column that forms the key), its `json_key`
+    columns and its `collapse` columns, upserts `extension` columns into the extension table,
+    and refuses a supplied value for a column it cannot write (an expression, a constant, an
+    unmapped column, a `not_written_back` column, the key).
     Without it, an insert naming the branch is refused and inserts land in the owned branch.
     """,
     examples: [
@@ -267,9 +273,9 @@ defmodule AshStrangler.Union.Dsl do
     A legacy branch: rows that live in a twin's relation. Its `phase` is its
     own. In `:read_from_legacy` a write that would land on the branch is refused
     with `refused_because`. In `:dual_write` an update or delete of one of its
-    rows is carried to the legacy table (renamed columns and `json_key` columns
-    only), and an insert naming it lands in the legacy table when it declares
-    `insert_through`.
+    rows is carried to the legacy table (renamed columns, `json_key` columns and
+    `collapse` columns only), and an insert naming it lands in the legacy table
+    when it declares `insert_through`.
     In `:read_from_new` and `:decommissioned` the branch has left the view: its
     rows now live in the owned table.
     """,
@@ -291,7 +297,7 @@ defmodule AshStrangler.Union.Dsl do
     imports: [Ash.Expr, Combinators],
     entities: [
       keys: [@key],
-      mappings: [@map, @constant, @tenant_of, @json_key, @unmapped, @extension],
+      mappings: [@map, @constant, @tenant_of, @json_key, @collapse, @unmapped, @extension],
       write_rules: [@not_written_back, @refuse_delete, @insert_through]
     ],
     schema: [

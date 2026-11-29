@@ -58,15 +58,19 @@ defmodule AshStrangler.Verifiers.VerifyCollapseRepresentation do
     end
   end
 
-  defp collapse_errors(entry, declared_extension?) do
+  @doc false
+  # One collapse's problems, each prefixed with its attribute. A union's legacy branch runs the
+  # same checks (`AshStrangler.Verifiers.VerifyUnion`); `holder` names what must declare the
+  # `extension` block an extension state lives in.
+  def collapse_errors(entry, declared_extension?, holder \\ "the source") do
     states_by_value = Map.new(entry.states, &{&1.value, &1})
 
     entry.states
-    |> Enum.flat_map(&state_errors(entry, &1, states_by_value, declared_extension?))
+    |> Enum.flat_map(&state_errors(entry, &1, states_by_value, declared_extension?, holder))
     |> Enum.map(fn message -> "collapse #{inspect(entry.attribute)}: " <> message end)
   end
 
-  defp state_errors(entry, state, states_by_value, declared_extension?) do
+  defp state_errors(entry, state, states_by_value, declared_extension?, holder) do
     represented? = state.representation != nil
     set_declared? = state.set not in [nil, []]
 
@@ -84,7 +88,7 @@ defmodule AshStrangler.Verifiers.VerifyCollapseRepresentation do
           if declared_extension?,
             do: [],
             else: [
-              "state #{inspect(state.value)} declares {:extension, _} but the source has no `extension` block -- there is no table for the implicit column to live in"
+              "state #{inspect(state.value)} declares {:extension, _} but #{holder} has no `extension` block -- there is no table for the implicit column to live in"
             ]
 
         represented_errors(state) ++ missing_extension
