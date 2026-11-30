@@ -476,7 +476,7 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
           dups(it.read_back, "insert_through read_back column"),
           for(
             a <- it.read_back,
-            do: read_back_problem(branch, columns, key, a, extension, writes?)
+            do: read_back_problem(branch, it, columns, key, a, key_sources, extension, writes?)
           )
         ])
     end
@@ -528,7 +528,9 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
 
   # A `read_back` column is one the insert accepts a value for and checks on the new row, so it
   # must be a view column the insert does not write, which the branch reads from its twin.
-  defp read_back_problem(branch, columns, key, a, extension, writes?) do
+  defp read_back_problem(branch, it, columns, key, a, key_sources, extension, writes?) do
+    source = mapping_source(branch, a)
+
     cond do
       a == key ->
         "`insert_through` reads back #{inspect(a)}, which is the key: the legacy table allocates the key itself"
@@ -548,6 +550,14 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
 
       Enum.any?(branch.mappings, &match?(%Constant{attribute: ^a}, &1)) ->
         "`insert_through` reads back #{inspect(a)}, which the branch reads as a constant: " <>
+          "the new row reads it the same whatever the insert writes"
+
+      source in key_sources ->
+        "`insert_through` reads back #{inspect(a)}, which the branch reads from a legacy column " <>
+          "that forms the row's key: the legacy table allocates the key itself"
+
+      Keyword.has_key?(it.set, source) and not InsertThrough.derivation?(it.set[source]) ->
+        "`insert_through` reads back #{inspect(a)}, which `set:` gives a constant on every insert: " <>
           "the new row reads it the same whatever the insert writes"
 
       true ->

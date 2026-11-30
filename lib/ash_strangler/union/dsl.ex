@@ -360,7 +360,9 @@ defmodule AshStrangler.Union.Dsl do
         expression derives legacy columns from, such as a tenant. The value must be supplied, and
         the insert is refused, naming the column, unless the view row of the new key reads it
         back. Each must be a declared column that is not the key, an extension column or one the
-        insert writes, and one the branch reads from its twin, not unmapped or a constant.
+        insert writes, and one the branch reads from its twin: not unmapped, a constant, read
+        from a legacy column that forms the key, or read from a legacy column a `set:` constant
+        fills.
         """
       ],
       because: [

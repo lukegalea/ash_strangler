@@ -280,7 +280,10 @@ branch. A supplied value for a column the insert cannot write — an expression,
 constant or an unmapped column, a `not_written_back` column, a column a `set:`
 constant claims, a column read from a legacy column that forms the key, or the
 key itself — is refused with the same `BranchWriteRefused` as any refusal,
-naming the column, unless the branch names it in `read_back`.
+naming the column, unless the branch names it in `read_back`, which it can for
+a column the branch reads from its twin (not the key, a constant, an unmapped
+column, a column read from a legacy column that forms the key, or a column read
+from a legacy column a `set:` constant fills).
 
 A column the branch reads by an expression has no reverse, and the library does
 not invent one: a tenant read through a lookup (`map :site, from:
@@ -302,8 +305,9 @@ compiler refuses any other, which reads NULL on an insert. A `read_back` column 
 accepted when supplied and refused when NULL. After the legacy row and its
 extension row are written, the insert is refused, naming the column, unless the
 view row of the new key reads the supplied value back, so a derivation that
-finds no row, or another row, leaves no legacy row behind. An update of the
-column stays refused, as for any expression.
+finds no row, or another row, leaves no legacy row behind. `read_back` has no
+effect on an update: an update of the column does what it always does, refused
+for an expression column and written for a plain one.
 
 ### Write-through rules of a `:dual_write` branch
 
@@ -332,7 +336,8 @@ legacy table cannot take it as is:
   that reads a column the union does not declare, the key, or a column the insert neither writes,
   stores in the extension table nor names in `read_back`, on a named column the insert cannot
   write, and on a `read_back` column that is not declared, is the key, is an extension column, is
-  one the insert writes, or is one the branch leaves unmapped or gives a constant.
+  one the insert writes, is one the branch leaves unmapped or gives a constant, or is read from a
+  legacy column that forms the key or that a `set:` constant fills.
 - `security_definer true` on the union: the trigger functions are `SECURITY DEFINER SET search_path =
   pg_catalog`, so a role needs privileges on the view only. Every relation the triggers name is
   schema-qualified, so each twin must declare a schema, and `uuid_generate_v5` is qualified with

@@ -499,8 +499,10 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
   name the column in `read_back: [:col]`: the value must be supplied, and the
   insert is refused unless the new row reads it back. The expression reads only
   columns the insert writes, stores in the extension table or names in
-  `read_back`, and a `read_back` column is one the branch reads from its twin;
-  the compiler refuses any other. Never write an inverse of the read by hand.
+  `read_back`, and a `read_back` column is one the insert does not write and the
+  branch reads from its twin, other than the key, a constant, an unmapped
+  column, or a column read from a key-forming legacy column or from one a `set:`
+  constant fills; the compiler refuses any other. Never write an inverse of the read by hand.
 - A legacy row's update or delete is refused in `:read_from_legacy` (as
   `AshStrangler.Error.BranchWriteRefused`, with the declared reason) and carried
   to the legacy table in `:dual_write`. Give every branch its own key namespace,
