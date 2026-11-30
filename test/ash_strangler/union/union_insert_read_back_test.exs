@@ -27,6 +27,9 @@ defmodule AshStrangler.UnionInsertReadBackTest do
   # What an insert writes for it: the site whose code is the one supplied.
   @site_write ~S|site_id: expr(fragment("(SELECT s.id FROM clinic_union.sites__N__ s WHERE s.code = ?)", site))|
 
+  # The same lookup, yielding the site's id as text where the legacy column is a uuid.
+  @site_write_text ~S|site_id: expr(fragment("(SELECT s.id::text FROM clinic_union.sites__N__ s WHERE s.code = ?)", site))|
+
   # A derivation that lands on another site, as a lookup over a column that is not unique can.
   @other_site ~S|site_id: expr(fragment("(SELECT s.id FROM clinic_union.sites__N__ s WHERE s.code <> ? ORDER BY s.code LIMIT 1)", site))|
 
@@ -118,6 +121,17 @@ defmodule AshStrangler.UnionInsertReadBackTest do
              )
   end
 
+  test "a derivation of another type is written in the legacy column's type" do
+    {view, table, sites} = install!(@site_write_text, ", read_back: [:site]")
+
+    assert [["east"]] =
+             q!(
+               "INSERT INTO #{view} (__branch, patient, site) VALUES ('north', 'ada', 'east') RETURNING site"
+             )
+
+    assert [["east"]] = q!("SELECT s.code FROM #{table} v JOIN #{sites} s ON s.id = v.site_id")
+  end
+
   test "a site the lookup does not find is refused, and no legacy row is left" do
     {view, table, _sites} = install!(@site_write, ", read_back: [:site]")
 
@@ -156,7 +170,7 @@ defmodule AshStrangler.UnionInsertReadBackTest do
   end
 
   test "without read_back, a supplied value for a column read by an expression is refused as before" do
-    {view, table, _sites} = install!(@site_write, "")
+    {view, table, _sites} = install!("site_id: nil", "")
 
     input =
       refused!(fn ->

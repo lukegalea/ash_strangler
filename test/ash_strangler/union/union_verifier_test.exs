@@ -425,6 +425,28 @@ defmodule AshStrangler.UnionVerifierTest do
                "sets :clinic_id from :ghost, which is not a declared column"
     end
 
+    test "a set derivation that reads the key, or a column the insert neither writes nor reads back" do
+      derive =
+        &inside(
+          @north,
+          ~s|insert_through #{&2}because: "why", set: [clinic_id: expr(fragment("(SELECT 7 WHERE ? IS NOT NULL)", #{&1}))]#{&3}|
+        )
+
+      assert rejection(valid(north: derive.("id", "", ""))) =~
+               "sets :clinic_id from :id, which is the key"
+
+      assert rejection(valid(north: derive.("notes", "", ""))) =~
+               "sets :clinic_id from :notes, which the insert does not write"
+
+      assert rejection(valid(north: derive.("visited_on", "[:patient], ", ""))) =~
+               "sets :clinic_id from :visited_on, which the insert does not write"
+
+      assert :ok =
+               VerifyUnion.verify(
+                 probe(valid(north: derive.("notes", "", ", read_back: [:notes]"))).spark_dsl_config()
+               )
+    end
+
     test "a read-back column the union does not declare, the key, an extension column, or one the insert writes" do
       read_back = &inside(&1, ~s|insert_through because: "why", read_back: #{inspect(&2)}|)
 
@@ -442,6 +464,21 @@ defmodule AshStrangler.UnionVerifierTest do
 
       assert rejection(valid(north: read_back.(extension, [:notes]))) =~
                "reads back :notes, which is stored in the extension table"
+    end
+
+    test "a read-back column that a narrowed write list leaves out is accepted" do
+      assert :ok =
+               VerifyUnion.verify(
+                 probe(
+                   valid(
+                     north:
+                       inside(
+                         @north,
+                         ~S|insert_through [:patient], because: "why", read_back: [:visited_on]|
+                       )
+                   )
+                 ).spark_dsl_config()
+               )
     end
 
     test "a declaration the branch can carry is accepted" do
