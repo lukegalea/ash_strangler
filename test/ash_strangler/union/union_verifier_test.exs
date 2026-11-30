@@ -728,9 +728,11 @@ defmodule AshStrangler.UnionVerifierTest do
                "collapse :stage: an insert through the branch writes :verified, and neither " <>
                  "`insert_through`'s `set:` nor the `:otherwise` state's `set:` gives it a value"
 
-      # A declared NULL is a value, and a collapse the insert does not write needs none.
+      # A declared NULL is a value, the `:otherwise` clause's `set:` gives `processed` one, and a
+      # collapse the insert does not write needs none.
       for accepted <- [
             ~S|insert_through because: "why", set: [processed: true, verified: nil]|,
+            ~S|insert_through because: "why", set: [verified: false]|,
             ~S|insert_through [:title], because: "why", set: [processed: true]|
           ] do
         union = collapse_union(@stage <> "\nextension [:note]\n" <> accepted)
@@ -752,6 +754,10 @@ defmodule AshStrangler.UnionVerifierTest do
              "`{:extension, _}`, then `{:refuse, _}`: a write takes the first, so the `{:refuse, _}` clause never takes effect"},
             {reviewing, "state :reviewing, when: expr(verified == true), derived: true",
              "`{:extension, _}`, then `derived:`: a write takes the first, so the `derived:` clause never takes effect"},
+            {reviewing, ~S|state :reviewing, representation: {:lossy, to: :live, loss: "no"}|,
+             "`{:extension, _}`, then `{:lossy, _}`: a write takes the first, so the `{:lossy, _}` clause never takes effect"},
+            {reviewing, "state :reviewing, representation: {:extension, :stage_state}",
+             "`{:extension, _}`, then `{:extension, _}`: a write takes the first, so the `{:extension, _}` clause never takes effect"},
             {live, "state :live, representation: {:extension, :stage_state}",
              "a legacy-encoded clause, then `{:extension, _}`: a write takes the first, so the `{:extension, _}` clause never takes effect"}
           ] do
@@ -765,6 +771,30 @@ defmodule AshStrangler.UnionVerifierTest do
         twice.(reviewing, "state :reviewing, when: expr(verified == true), set: [verified: true]")
 
       assert :ok = VerifyUnion.verify(probe(pair).spark_dsl_config())
+    end
+
+    test "an atom and a string of the same text are one value, as the trigger compares them" do
+      stage =
+        String.replace(
+          @stage,
+          "state :reviewing, representation: {:extension, :stage_state}",
+          ~s|state :reviewing, representation: {:extension, :stage_state}\n  state "reviewing", representation: {:refuse, reason: "no"}|
+        )
+
+      assert rejection(collapse_union(stage <> "\nextension [:note]")) =~
+               "collapse :stage declares :reviewing as `{:extension, _}`, then `{:refuse, _}`"
+    end
+
+    test "a set column that forms the row's key" do
+      stage =
+        String.replace(
+          @stage,
+          "set: [verified: true]",
+          ~s|set: [verified: true, id: "0f8e2c5a-1d3b-4c6e-9a7f-2b4d6e8f0a1c"]|
+        )
+
+      assert rejection(collapse_union(stage <> "\nextension [:note]")) =~
+               "collapse :stage: state :live sets :id, which forms the row's key: the legacy table allocates the key itself"
     end
   end
 end

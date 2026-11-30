@@ -296,13 +296,28 @@ defmodule AshStrangler.UnionCollapseTest do
   end
 
   test "a move to a legacy-encoded state holds the columns its set: leaves out, so the row reads back what the guards give" do
-    {view, table, _union} = install!(@collapse, ["'old', false, false, NULL"])
+    {view, table, _union} = install!(@collapse, ["'old', true, false, now()"])
 
     q!("UPDATE #{view} SET stage = 'live' WHERE display = 'old'")
 
-    # `live` sets only `verified`; `processed` keeps its stored false, which no guard reads as `live`.
-    assert [[false, true]] = q!("SELECT processed, verified FROM #{table}")
-    assert [["drafting"]] = q!("SELECT stage FROM #{view} WHERE display = 'old'")
+    # `live` sets only `verified`; `processed` keeps its stored true, which the `:otherwise`
+    # clause's false cannot produce, and `archived`, which no clause sets, still reads first.
+    assert [[true, true]] = q!("SELECT processed, verified FROM #{table}")
+    assert [["archived"]] = q!("SELECT stage FROM #{view} WHERE display = 'old'")
+  end
+
+  test "an insert takes a column the insert's constants leave out from the :otherwise clause's set:" do
+    insert = ~S|insert_through because: "north reads what it writes", set: [verified: false]|
+    {view, table, union} = install!(@collapse, [], insert)
+
+    [[id]] =
+      q!(
+        "INSERT INTO #{view} (__branch, display, stage) VALUES ('north', 'ada', 'reviewing') RETURNING id"
+      )
+
+    # `reviewing` holds every legacy column; `processed` has no constant, so it takes `false`.
+    assert [[false, false]] = q!("SELECT processed, verified FROM #{table}")
+    assert [["reviewing"]] = stage_state(union, id)
   end
 
   @owner "0f8e2c5a-1d3b-4c6e-9a7f-2b4d6e8f0a1c"

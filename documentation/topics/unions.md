@@ -217,10 +217,12 @@ with neither: name it in one of them (`seen_at: nil` for NULL).
 A value may be declared twice only as an extension state followed by a legacy-encoded clause (a
 `when:` guard or `:otherwise`, with a `set:`): the read takes the extension state first, and a
 write takes the extension state. The compiler refuses any other repeat, whose later clause would
-never take effect. An update never assigns a legacy column every clause that takes a write holds.
-On a `:dual_write` branch the compiler refuses a legacy column that a `collapse` writes and another
-mapping writes too. On any branch it refuses a `touch()` in a `set:`. `lens_kinds/2` reports the
-column as an `:expression`.
+never take effect. Values are compared as text, as the trigger compares them, so `:live` and
+`"live"` are one value. An update never assigns a legacy column every clause that takes a write
+holds. On a `:dual_write` branch the compiler refuses a legacy column that a `collapse` writes and
+another mapping writes too. On any branch it refuses a `touch()` in a `set:`, and a `set:` column
+that forms the row's key: the legacy table allocates the key, and the trigger finds the row by it.
+`lens_kinds/2` reports the column as an `:expression`.
 
 ## What is generated
 

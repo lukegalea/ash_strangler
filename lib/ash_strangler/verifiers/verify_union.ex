@@ -238,12 +238,14 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
   end
 
   # A collapse is checked as a `strangler.source` collapse is, with the branch as the holder of
-  # the extension block; it writes only twin columns, takes no `touch()` (a union write has no
-  # timestamp-preserving node), and keeps its extension states in columns of its own.
+  # the extension block; it writes only twin columns and never a key column (the legacy table
+  # allocates the key, and the trigger finds the row by it), takes no `touch()` (a union write has
+  # no timestamp-preserving node), and keeps its extension states in columns of its own.
   defp collapse_problems(branch, columns) do
     declared_extension? = Info.extension_columns(branch) != []
     collapses = Info.collapses(branch)
     attrs = Twin.columns(branch.twin)
+    key_sources = Enum.flat_map(branch.keys, &List.wrap(&1.from))
 
     states_held =
       for {column, attributes} <-
@@ -277,6 +279,10 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
             do:
               "collapse #{inspect(a)} writes #{inspect(column)}, which #{inspect(branch.twin)} does not have"
           ),
+          if(column in key_sources,
+            do:
+              "collapse #{inspect(a)}: state #{inspect(value)} sets #{inspect(column)}, which forms the row's key: the legacy table allocates the key itself"
+          ),
           if(AshStrangler.Dsl.Combinators.touch?(set_value),
             do:
               "collapse #{inspect(a)}: state #{inspect(value)} sets #{inspect(column)} to `touch()`, which a union branch does not write"
@@ -294,10 +300,11 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
 
   # A write takes the first clause of a value, so a later clause for it never takes effect. The
   # one repeat that does is an extension state followed by a legacy-encoded clause, which reads
-  # the legacy rows no write has put in the extension state.
+  # the legacy rows no write has put in the extension state. Values are compared as text, as the
+  # trigger compares them, so `:live` and `"live"` are one value.
   defp repeated_values(%Collapse{attribute: a, states: states}) do
     states
-    |> Enum.group_by(& &1.value)
+    |> Enum.group_by(&to_string(&1.value))
     |> Enum.flat_map(fn
       {_value, [_]} ->
         []
@@ -305,9 +312,9 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
       {_value, [%{representation: {:extension, _}}, %{representation: nil, derived: false}]} ->
         []
 
-      {value, [first | later]} ->
+      {_value, [first | later]} ->
         [
-          "collapse #{inspect(a)} declares #{inspect(value)} as " <>
+          "collapse #{inspect(a)} declares #{inspect(first.value)} as " <>
             Enum.map_join([first | later], ", then ", &clause_kind/1) <>
             ": a write takes the first, so the " <>
             Enum.map_join(later, " and the ", &clause_kind/1) <>
