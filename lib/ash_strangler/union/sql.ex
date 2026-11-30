@@ -622,8 +622,8 @@ defmodule AshStrangler.Union.Sql do
           key.from not in set_columns and (it.columns == [] or key.attribute in it.columns)
       end)
 
-    # The collapses it writes, on the terms of a plain column. A legacy column a collapse writes
-    # is written by the insert unless a `set:` constant claims it.
+    # The collapses it writes, on the terms of a plain column. A legacy column a collapse touches
+    # takes the written state's `set:`, and a `set:` constant only where that state holds it.
     collapses =
       Enum.filter(Info.collapses(b), fn c ->
         c.attribute not in skipped and (it.columns == [] or c.attribute in it.columns)
@@ -632,8 +632,10 @@ defmodule AshStrangler.Union.Sql do
     collapse_writes =
       for c <- collapses,
           column <- Info.collapse_columns(c),
-          column not in set_columns,
-          do: {column, collapse_insert_sql(b, c, column)}
+          do: {column, collapse_insert_sql(b, c, column, Keyword.fetch(it.set, column))}
+
+    constants =
+      Enum.reject(it.set, fn {column, _} -> List.keymember?(collapse_writes, column, 0) end)
 
     written =
       Enum.map(writable, & &1.name) ++
@@ -653,18 +655,18 @@ defmodule AshStrangler.Union.Sql do
         null_element_guards(b, :insert, json) <>
         Enum.map_join(collapses, "", &collapse_guards(b, :insert, &1))
 
-    json_columns = json_by_column(json)
+    json_columns = Enum.map(json_by_column(json), &elem(&1, 0))
 
     insert_columns =
       Enum.map(writable, &frame.({[], source_attr(b, &1.name)})) ++
-        Enum.map(it.set, fn {column, _} -> frame.({[], column}) end) ++
-        Enum.map(json_columns, fn {from, _} -> frame.({[], from}) end) ++
+        Enum.map(constants, fn {column, _} -> frame.({[], column}) end) ++
+        Enum.map(json_columns, &frame.({[], &1})) ++
         Enum.map(collapse_writes, fn {column, _} -> frame.({[], column}) end)
 
     insert_values =
       Enum.map(writable, &"CAST(NEW.#{q(&1.name)} AS #{legacy_type(b, &1.name)})") ++
-        Enum.map(it.set, fn {column, value} -> insert_set_sql(b, column, value) end) ++
-        Enum.map(json_columns, fn {_, keys} -> json_object(keys, fn _key, value -> value end) end) ++
+        Enum.map(constants, fn {column, value} -> insert_set_sql(b, column, value) end) ++
+        Enum.map(json_columns, &json_var(b, &1)) ++
         Enum.map(collapse_writes, fn {_, sql} -> sql end)
 
     insert =
@@ -680,6 +682,7 @@ defmodule AshStrangler.Union.Sql do
 
     "  IF NEW.\"__branch\" = #{Printer.literal(to_string(b.name))} THEN\n" <>
       guards <>
+      json_values_on_insert(b, json) <>
       "    #{insert} #{returning}" <>
       extension_upsert_on_insert(union, extension, collapses, key_sql) <>
       read_back_checks(union, b, it.read_back, key_sql) <>
@@ -745,6 +748,57 @@ defmodule AshStrangler.Union.Sql do
     end
   end
 
+  # Before the INSERT, the value it writes into each jsonb column: the legacy column's default,
+  # evaluated here, with the supplied keys merged in. So the legacy row is written in one
+  # statement, and a packed key that does not decode fails before it. A default that is neither
+  # NULL nor a JSON object refuses a supplied key, never replaced; with none supplied the column
+  # takes its default as it is.
+  defp json_values_on_insert(b, json) do
+    relation = Printer.literal(Twin.sql_relation(b.twin))
+
+    for {from, keys} <- json_by_column(json), into: "" do
+      var = json_var(b, from)
+      supplied = Enum.map_join(keys, " OR ", &"NEW.#{q(&1.attribute)} IS NOT NULL")
+
+      default =
+        "SELECT 'SELECT CAST((' || pg_get_expr(d.adbin, d.adrelid) || ') AS jsonb)' " <>
+          "FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum " <>
+          "WHERE d.adrelid = #{relation}::regclass AND a.attname = #{Printer.literal(Twin.column!(b.twin, from))}"
+
+      refusals =
+        Enum.map_join(keys, "", fn key ->
+          "        IF NEW.#{q(key.attribute)} IS NOT NULL THEN\n          " <>
+            refusal(
+              b,
+              :insert,
+              "the legacy column #{from}'s default is not a JSON object, so #{key.attribute} cannot be written into it"
+            ) <> "\n        END IF;\n"
+        end)
+
+      object = "CASE WHEN jsonb_typeof(#{var}) = 'object' THEN #{var} ELSE '{}'::jsonb END"
+
+      "    EXECUTE coalesce((#{default}), 'SELECT NULL::jsonb') INTO #{var};\n" <>
+        "    IF #{supplied} THEN\n" <>
+        "      IF jsonb_typeof(#{var}) NOT IN ('object', 'null') THEN\n" <>
+        refusals <>
+        "      END IF;\n" <>
+        "      #{var} := #{object} || #{json_object(keys, fn _key, value -> value end)};\n" <>
+        "    END IF;\n"
+    end
+  end
+
+  # The plpgsql variable an insert route builds a jsonb column's value in.
+  defp json_var(b, from) do
+    index =
+      b
+      |> Info.json_keys()
+      |> Enum.map(& &1.from)
+      |> Enum.uniq()
+      |> Enum.find_index(&(&1 == from))
+
+    "strangler_#{b.name}_json_#{index}"
+  end
+
   # A supplied extension column lands in the extension table under the new key, and so does a
   # collapse's extension state; nothing supplied, no row.
   defp extension_upsert_on_insert(union, extension, collapses, key_sql) do
@@ -770,15 +824,26 @@ defmodule AshStrangler.Union.Sql do
   end
 
   # The plpgsql variables an insert route reads the allocated key columns into,
-  # one per column the branch's key derives from, typed as the twin types them.
+  # one per column the branch's key derives from, typed as the twin types them,
+  # and one per jsonb column its json keys write.
   defp declare_key_vars(b) do
     [branch_key] = b.keys
 
-    branch_key
-    |> AshStrangler.Key.columns()
-    |> Enum.map_join("", fn column ->
-      "  #{key_var(b, column)} #{Printer.pg_type!(Twin.type!(b.twin, column))};\n"
-    end)
+    keys =
+      branch_key
+      |> AshStrangler.Key.columns()
+      |> Enum.map_join("", fn column ->
+        "  #{key_var(b, column)} #{Printer.pg_type!(Twin.type!(b.twin, column))};\n"
+      end)
+
+    json =
+      b
+      |> Info.json_keys()
+      |> Enum.map(& &1.from)
+      |> Enum.uniq()
+      |> Enum.map_join("", &"  #{json_var(b, &1)} jsonb;\n")
+
+    keys <> json
   end
 
   defp key_var(b, column) do
@@ -826,7 +891,7 @@ defmodule AshStrangler.Union.Sql do
           refusal(b, :update, reason) <> "\n    END IF;\n"
       end) <>
         null_element_guards(b, :update, json) <>
-        object_guards(union, b, json) <>
+        stored_json_guards(union, b, json) <>
         Enum.map_join(collapses, "", &collapse_guards(b, :update, &1))
 
     sets =
@@ -926,7 +991,7 @@ defmodule AshStrangler.Union.Sql do
   # A write is refused before anything is stored when its value is one no clause may write: a
   # `{:refuse, _}` state, with its reason; a `derived:` state; or a value no state answers, which
   # never falls through to the fallback's `set:`. An insert checks a supplied value, an update a
-  # changed one.
+  # changed one, and refuses a change to NULL; on an insert NULL is a value not supplied.
   defp collapse_guards(b, operation, %Collapse{attribute: attribute} = collapse) do
     column = "NEW.#{q(attribute)}"
     checked = if operation == :update, do: changed_sql(attribute), else: "#{column} IS NOT NULL"
@@ -947,7 +1012,16 @@ defmodule AshStrangler.Union.Sql do
       "#{Printer.literal("column #{attribute} has no state ")} || #{column} || " <>
         Printer.literal(" on this branch")
 
+    null =
+      if operation == :update,
+        do:
+          "    IF #{checked} AND #{column} IS NULL THEN\n      " <>
+            refusal(b, :update, "column #{attribute} cannot be written as NULL") <>
+            "\n    END IF;\n",
+        else: ""
+
     named <>
+      null <>
       "    IF #{checked} AND #{unanswered} THEN\n      " <>
       dynamic_refusal(b, operation, reason) <> "\n    END IF;\n"
   end
@@ -960,23 +1034,29 @@ defmodule AshStrangler.Union.Sql do
   defp refused_reason(_attribute, _state), do: nil
 
   # What an insert writes to a legacy column the collapse touches: the clause's `set:` value, or,
-  # where the clause holds the column (an extension state holds them all), the fallback's, as for
-  # a new shared row: a row being created has no legacy value to keep.
-  defp collapse_insert_sql(b, %Collapse{attribute: attribute} = collapse, column) do
-    fallback = Info.collapse_fallback(collapse, column)
+  # where the clause holds the column (an extension state holds them all) or no value is
+  # supplied, the insert's `set:` value (`constant`, from `Keyword.fetch/2`; a derivation prints
+  # over the incoming row, as every insert `set:` does), else the fallback's, as for a new shared
+  # row: a row being created has no legacy value to keep.
+  defp collapse_insert_sql(b, %Collapse{attribute: attribute} = collapse, column, constant) do
+    held =
+      case constant do
+        {:ok, value} -> insert_set_sql(b, column, value)
+        :error -> set_value_sql(b, column, Info.collapse_fallback(collapse, column))
+      end
 
     arms =
       for state <- Info.collapse_clauses(collapse), Info.collapse_writes?(state), into: "" do
         value =
           case Info.collapse_write(collapse, state, column) do
-            {:set, value} -> value
-            :hold -> fallback
+            {:set, value} -> set_value_sql(b, column, value)
+            :hold -> held
           end
 
-        " WHEN #{state_literal(state.value)} THEN #{set_value_sql(b, column, value)}"
+        " WHEN #{state_literal(state.value)} THEN #{value}"
       end
 
-    "CASE NEW.#{q(attribute)}#{arms} ELSE #{set_value_sql(b, column, fallback)} END"
+    "CASE NEW.#{q(attribute)}#{arms} ELSE #{held} END"
   end
 
   # What an update writes to a legacy column the collapse touches, only when the collapsed
@@ -1137,20 +1217,65 @@ defmodule AshStrangler.Union.Sql do
     end
   end
 
-  # Keys are written into a JSON object or a NULL column. Any other stored value is refused,
-  # never replaced.
-  defp object_guards(union, b, keys) do
-    for key <- keys, into: "" do
-      column = Printer.bare_frame(b.twin).({[], key.from})
+  # Keys are written into a JSON object or a NULL column: any other stored value is refused,
+  # never replaced. So is a list key whose stored value the column does not read whole (not an
+  # array, or an element read as dropped or NULL), so no element the reader never saw is erased.
+  # The legacy row is locked first, so these checks and the UPDATE read the same stored value.
+  defp stored_json_guards(_union, _b, []), do: ""
 
-      "    IF #{changed_sql(key.attribute)} AND EXISTS (SELECT 1 FROM #{Twin.sql_relation(b.twin)} " <>
-        "WHERE #{legacy_match(union, b)} AND jsonb_typeof(#{column}) NOT IN ('object', 'null')) THEN\n      " <>
-        refusal(
-          b,
-          :update,
-          "the legacy column #{key.from} is not a JSON object, so #{key.attribute} cannot be written into it"
-        ) <> "\n    END IF;\n"
-    end
+  defp stored_json_guards(union, b, keys) do
+    frame = Printer.bare_frame(b.twin)
+    match = "FROM #{Twin.sql_relation(b.twin)} WHERE #{legacy_match(union, b)}"
+
+    lock =
+      "    IF #{Enum.map_join(keys, " OR ", &changed_sql(&1.attribute))} THEN\n" <>
+        "      PERFORM 1 #{match} FOR UPDATE;\n    END IF;\n"
+
+    objects =
+      for {from, column_keys} <- json_by_column(keys), into: "" do
+        column = frame.({[], from})
+
+        refusals =
+          Enum.map_join(column_keys, "", fn key ->
+            "      IF #{changed_sql(key.attribute)} THEN\n        " <>
+              refusal(
+                b,
+                :update,
+                "the legacy column #{from} is not a JSON object, so #{key.attribute} cannot be written into it"
+              ) <> "\n      END IF;\n"
+          end)
+
+        changed = Enum.map_join(column_keys, " OR ", &changed_sql(&1.attribute))
+
+        "    IF (#{changed}) AND EXISTS (SELECT 1 #{match} AND " <>
+          "jsonb_typeof(#{column}) NOT IN ('object', 'null')) THEN\n" <>
+          refusals <> "    END IF;\n"
+      end
+
+    lists =
+      for %JsonKey{list?: true} = key <- keys, into: "" do
+        "    IF #{changed_sql(key.attribute)} AND EXISTS (SELECT 1 #{match} AND " <>
+          "#{unread_list_sql(key, frame)}) THEN\n      " <>
+          refusal(
+            b,
+            :update,
+            "key #{key.key} of the legacy column #{key.from} holds a value #{key.attribute} " <>
+              "does not read, so #{key.attribute} cannot be written into it"
+          ) <> "\n    END IF;\n"
+      end
+
+    lock <> objects <> lists
+  end
+
+  # True when the list key's stored value is neither absent nor an array the read keeps whole.
+  defp unread_list_sql(key, frame) do
+    value = "((#{frame.({[], key.from})})::jsonb -> #{Printer.literal(key.key)})"
+    element = ~s("strangler_j"."v")
+
+    "CASE WHEN jsonb_typeof(#{value}) IS NULL OR jsonb_typeof(#{value}) = 'null' THEN false " <>
+      "WHEN jsonb_typeof(#{value}) <> 'array' THEN true " <>
+      ~s[ELSE EXISTS (SELECT 1 FROM jsonb_array_elements(#{value}) AS "strangler_j"("v") ] <>
+      "WHERE (#{json_scalar(key, element)}) IS NULL) END"
   end
 
   defp changed_sql(attribute), do: "NEW.#{q(attribute)} IS DISTINCT FROM OLD.#{q(attribute)}"

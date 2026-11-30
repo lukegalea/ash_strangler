@@ -660,13 +660,41 @@ defmodule AshStrangler.UnionWriteTest do
 
   defp metadata!(table), do: List.flatten(q!("SELECT metadata FROM #{table} ORDER BY id"))
 
+  defp connect! do
+    opts = Keyword.take(TestRepo.config(), [:hostname, :port, :username, :password, :database])
+    {:ok, conn} = Postgrex.start_link(opts)
+    conn
+  end
+
+  # Returns once a statement on `relation` waits for a lock; flunks after 5 seconds.
+  defp await_lock_wait!(conn, relation, deadline \\ System.monotonic_time(:millisecond) + 5_000) do
+    %{rows: [[waiting]]} =
+      Postgrex.query!(
+        conn,
+        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1",
+        ["%#{relation}%"]
+      )
+
+    cond do
+      waiting > 0 ->
+        :ok
+
+      System.monotonic_time(:millisecond) > deadline ->
+        flunk("no statement on #{relation} waited for a lock")
+
+      true ->
+        Process.sleep(10)
+        await_lock_wait!(conn, relation, deadline)
+    end
+  end
+
   describe "json_key" do
     test "reads one key of a jsonb column behind the guards: a value, a packed key, a list of them" do
       {view, table, union} = json_install!(seed: nil)
 
       q!("""
       INSERT INTO #{table} (id, name, metadata) VALUES
-        (1, 'a', '{"memberId": 7, "memberIds": [1, 2.5, "x", 3], "label": "ada", "count": 4}'),
+        (1, 'a', '{"memberId": 7, "memberIds": [1, 2.5, "x", 3, 3000000000], "label": "ada", "count": 4}'),
         (2, 'b', '{"memberId": 12.5, "memberIds": 5, "label": 9, "count": 1e10}'),
         (3, 'c', '{"memberId": "7", "label": null}'),
         (4, 'd', NULL)
@@ -677,7 +705,7 @@ defmodule AshStrangler.UnionWriteTest do
       # A fraction or a number past the part's range reads NULL, and is a NULL element in a list;
       # a list drops what is not a number; anything but an array is the empty list.
       assert [
-               ["a", ^m7, [^m1, nil, ^m3], "ada", 4],
+               ["a", ^m7, [^m1, nil, ^m3, nil], "ada", 4],
                ["b", nil, [], nil, nil],
                ["c", nil, [], nil, nil],
                ["d", nil, [], nil, nil]
@@ -708,6 +736,74 @@ defmodule AshStrangler.UnionWriteTest do
       refute Map.has_key?(metadata, "count")
     end
 
+    test "an insert through the branch keeps the legacy column's default and its other keys" do
+      {view, table, _} =
+        json_install!(
+          seed: nil,
+          table: @identity_table <> ~S|, metadata jsonb NOT NULL DEFAULT '{"schema": 2}'|
+        )
+
+      q!(
+        "INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'ada', '#{member(7)}')"
+      )
+
+      q!("INSERT INTO #{view} (__branch, display) VALUES ('north', 'bo')")
+
+      assert metadata!(table) == [%{"memberId" => 7, "schema" => 2}, %{"schema" => 2}]
+    end
+
+    test "an insert through the branch writes the keys in the legacy INSERT itself" do
+      {view, table, _} =
+        json_install!(seed: nil, table: @identity_table <> ", metadata jsonb NOT NULL")
+
+      q!(
+        "INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'ada', '#{member(7)}')"
+      )
+
+      assert metadata!(table) == [%{"memberId" => 7}]
+    end
+
+    test "an insert through the branch records one ledger event, which carries the keys" do
+      {view, table, _} = json_install!(seed: nil, ledger?: true)
+      source_table = String.replace_prefix(table, "clinic_union.", "")
+
+      q!(
+        "INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'ada', '#{member(7)}')"
+      )
+
+      assert [["insert", "7"]] =
+               q!(
+                 "SELECT operation, new_row->'metadata'->>'memberId' FROM legacy_change_events WHERE source_table = $1",
+                 [source_table]
+               )
+    end
+
+    test "an insert whose key does not decode is refused before the legacy row is inserted" do
+      {view, _, _} = json_install!(seed: ~S|1, 'ada', '{}'|)
+
+      assert_raise Postgrex.Error, ~r/not a key of this kind/, fn ->
+        q!(
+          "INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'x', gen_random_uuid())"
+        )
+      end
+    end
+
+    test "a legacy default that is not a JSON object refuses an insert of its keys" do
+      {view, table, _} =
+        json_install!(seed: nil, table: @identity_table <> ~S|, metadata jsonb DEFAULT '[]'|)
+
+      assert refused!(fn ->
+               q!(
+                 "INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'ada', '#{member(7)}')"
+               )
+             end)["reason"] ==
+               "the legacy column metadata's default is not a JSON object, so member cannot be written into it"
+
+      # With no key supplied the column keeps its default.
+      q!("INSERT INTO #{view} (__branch, display) VALUES ('north', 'bo')")
+      assert [[[]]] = q!("SELECT metadata FROM #{table}")
+    end
+
     test "an update sets only the keys whose column changed, and keeps every other key" do
       {view, table, _} =
         json_install!(seed: ~S|1, 'ada', '{"memberId": 7, "label": "a", "other": "kept"}'|)
@@ -728,14 +824,28 @@ defmodule AshStrangler.UnionWriteTest do
       q!("UPDATE #{view} SET label = NULL, member = NULL")
       assert [%{"memberIds" => [1], "other" => "kept"} = metadata] = metadata!(table)
       refute Map.has_key?(metadata, "label") or Map.has_key?(metadata, "memberId")
+
+      # A NULL column takes the keys as a new object.
+      q!("UPDATE #{table} SET metadata = NULL")
+      q!("UPDATE #{view} SET member = '#{member(4)}'")
+      assert [%{"memberId" => 4} = metadata] = metadata!(table)
+      assert map_size(metadata) == 1
     end
 
     test "a value that does not decode, a NULL element and an undeclared expression are refused" do
-      {view, table, _} = json_install!(seed: ~S|1, 'ada', '{"memberId": 7}'|)
+      {view, table, _} = json_install!(seed: ~S|100, 'ada', '{"memberId": 7}'|)
 
       assert_raise Postgrex.Error, ~r/not a key of this kind/, fn ->
         q!("UPDATE #{view} SET member = gen_random_uuid()")
       end
+
+      assert_raise Postgrex.Error, ~r/not a key of this kind/, fn ->
+        q!(
+          "INSERT INTO #{view} (__branch, display, member) VALUES ('north', 'x', gen_random_uuid())"
+        )
+      end
+
+      assert [[1]] = q!("SELECT count(*)::int FROM #{table}")
 
       null_element = "column member_ids has a NULL element, which has no legacy value to write"
 
@@ -774,6 +884,69 @@ defmodule AshStrangler.UnionWriteTest do
       # A write of another column still lands, and the stored value stays.
       q!("UPDATE #{view} SET display = 'Ada'")
       assert [["Ada", [1]]] = q!("SELECT name, metadata FROM #{table}")
+    end
+
+    # Outside the sandbox: a second connection must see the tables, and commit while the
+    # update waits for its row lock.
+    test "a stored value that stops being a JSON object while the update waits is refused" do
+      Ecto.Adapters.SQL.Sandbox.unboxed_run(TestRepo, fn ->
+        {:ok, {view, table, union}} =
+          TestRepo.transaction(fn -> json_install!(seed: ~S|1, 'ada', '{"memberId": 7}'|) end)
+
+        # The test process is gone by on_exit, and with it the linked connection below, so its
+        # transaction is rolled back before the DDL, whatever failed.
+        on_exit(fn ->
+          conn = connect!()
+
+          for %{down: down} <- Enum.reverse(AshStrangler.Migration.statements(union)),
+              do: Postgrex.query!(conn, down, [])
+
+          Postgrex.query!(conn, "DROP TABLE #{table}", [])
+        end)
+
+        legacy = connect!()
+        Postgrex.query!(legacy, "BEGIN", [])
+        Postgrex.query!(legacy, "UPDATE #{table} SET metadata = '[1]'", [])
+
+        commit =
+          Task.async(fn ->
+            await_lock_wait!(connect!(), view)
+            Postgrex.query!(legacy, "COMMIT", [])
+          end)
+
+        input =
+          refused!(fn -> TestRepo.query!("UPDATE #{view} SET member = '#{member(9)}'") end)
+
+        # Longer than the 5 seconds await_lock_wait! polls for.
+        Task.await(commit, 15_000)
+
+        assert input["reason"] ==
+                 "the legacy column metadata is not a JSON object, so member cannot be written into it"
+
+        assert [[[1]]] = TestRepo.query!("SELECT metadata FROM #{table}").rows
+      end)
+    end
+
+    test "a stored list the column does not read whole refuses an update of the list" do
+      {view, table, _} = json_install!(seed: ~S|1, 'ada', '{"memberIds": [1, 2.5, "x", 3]}'|)
+
+      reason =
+        "key memberIds of the legacy column metadata holds a value member_ids does not read, " <>
+          "so member_ids cannot be written into it"
+
+      assert refused!(fn ->
+               q!("UPDATE #{view} SET member_ids = ARRAY['#{member(1)}', '#{member(3)}']::uuid[]")
+             end)["reason"] == reason
+
+      q!(~s|UPDATE #{table} SET metadata = '{"memberIds": 5}'|)
+
+      assert refused!(fn ->
+               q!("UPDATE #{view} SET member_ids = ARRAY['#{member(1)}']::uuid[]")
+             end)["reason"] == reason
+
+      # A write of another key still lands, and the stored list stays.
+      q!("UPDATE #{view} SET member = '#{member(7)}'")
+      assert [%{"memberId" => 7, "memberIds" => 5}] = metadata!(table)
     end
   end
 end

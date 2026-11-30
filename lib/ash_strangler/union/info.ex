@@ -232,7 +232,7 @@ defmodule AshStrangler.Union.Info do
   def collapse_write(_collapse, %{representation: {:extension, _}}, _column), do: :hold
 
   def collapse_write(collapse, %{representation: {:lossy, to, _loss}}, column) do
-    case Enum.find(collapse.states, &(&1.value == to)) do
+    case AshStrangler.Verifiers.VerifyCollapseRepresentation.lossy_target(collapse.states, to) do
       nil -> :hold
       state -> collapse_write(collapse, state, column)
     end
@@ -256,21 +256,15 @@ defmodule AshStrangler.Union.Info do
 
   @doc """
   The legacy columns a branch's collapses write: on an update, each column set by a clause that
-  takes a write; on an insert through the branch, each column they touch that `insert_through`
-  does not set to a constant.
+  takes a write; on an insert through the branch, each column they touch.
   """
   @spec collapse_writes(Legacy.t()) :: [atom()]
   def collapse_writes(%Legacy{} = branch) do
-    constants =
-      case insert_through(branch) do
-        nil -> :no_insert
-        it -> Keyword.keys(it.set)
-      end
+    insert? = insert_through(branch) != nil
 
     for collapse <- collapses(branch),
         column <- collapse_columns(collapse),
-        set_by_a_clause?(collapse, column) or
-          (constants != :no_insert and column not in constants),
+        insert? or set_by_a_clause?(collapse, column),
         uniq: true,
         do: column
   end

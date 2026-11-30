@@ -40,6 +40,7 @@ defmodule AshStrangler.UnionCollapseTest do
     state :drafting, representation: {:extension, :stage_state}
     state :reviewing, representation: {:extension, :stage_state}
     state :closed, representation: {:refuse, reason: "north closes its own rows"}
+    state :negotiating, representation: {:lossy, to: :drafting, loss: "north has no negotiation"}
     state :archived, when: expr(not is_nil(archived)), derived: true
     state :live, when: expr(processed == true), set: [verified: true]
     state :drafting, when: :otherwise, set: [processed: false]
@@ -235,5 +236,59 @@ defmodule AshStrangler.UnionCollapseTest do
     assert %{"operation" => "insert", "reason" => "north closes its own rows"} = input
 
     assert [["live"]] = q!("SELECT stage FROM #{view} WHERE display = 'old'")
+  end
+
+  test "an update that writes NULL to the column is refused, and an insert that leaves it out takes the constants and keeps no state" do
+    {view, table, union} = install!(@collapse)
+
+    [[id]] =
+      q!(
+        "INSERT INTO #{view} (__branch, display, stage) VALUES ('north', 'ada', 'drafting') RETURNING id"
+      )
+
+    q!("UPDATE #{view} SET stage = 'reviewing' WHERE id = $1", [id])
+
+    input = refused!(fn -> q!("UPDATE #{view} SET stage = NULL WHERE id = $1", [id]) end)
+
+    assert %{"operation" => "update", "reason" => "column stage cannot be written as NULL"} =
+             input
+
+    assert [["reviewing"]] = q!("SELECT stage FROM #{view} WHERE id = $1", [id])
+
+    [[other]] =
+      q!("INSERT INTO #{view} (__branch, display) VALUES ('north', 'bea') RETURNING id")
+
+    assert [[true, false]] = q!("SELECT processed, verified FROM #{table} WHERE name = 'bea'")
+    assert [["live"]] = q!("SELECT stage FROM #{view} WHERE id = $1", [other])
+    assert [] = stage_state(union, other)
+  end
+
+  test "an insert of a legacy-encoded state writes its set:, and the constants only where its set: holds a column" do
+    {view, table, union} = install!(@collapse)
+
+    assert [[id, "live"]] =
+             q!(
+               "INSERT INTO #{view} (__branch, display, stage) VALUES ('north', 'ada', 'live') RETURNING id, stage"
+             )
+
+    # `live` sets `verified` over the constant `false`; `processed`, which it holds, takes the constant.
+    assert [[true, true]] = q!("SELECT processed, verified FROM #{table}")
+    assert [] = stage_state(union, id)
+  end
+
+  test "a write of a lossy state writes its to: state's set:, not the extension state of the same value" do
+    {view, table, union} = install!(@collapse)
+
+    [[id]] =
+      q!(
+        "INSERT INTO #{view} (__branch, display, stage) VALUES ('north', 'ada', 'drafting') RETURNING id"
+      )
+
+    q!("UPDATE #{view} SET stage = 'reviewing' WHERE id = $1", [id])
+    q!("UPDATE #{view} SET stage = 'negotiating' WHERE id = $1", [id])
+
+    assert [["drafting"]] = q!("SELECT stage FROM #{view} WHERE id = $1", [id])
+    assert [[false, false]] = q!("SELECT processed, verified FROM #{table}")
+    assert [[nil]] = stage_state(union, id)
   end
 end

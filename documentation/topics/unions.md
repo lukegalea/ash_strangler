@@ -144,11 +144,19 @@ order: an element of another JSON type is dropped, a number the guard refuses is
 
 At `:dual_write` the branch writes the key back:
 
-- an insert through the branch (`insert_through`) puts the supplied keys in the new row's jsonb
-  column, as one object; a NULL column writes no key;
+- an insert through the branch (`insert_through`) merges the supplied keys into the jsonb
+  column's legacy default and writes the result in the legacy INSERT itself, one statement, so
+  every other key the default holds stays and the legacy triggers see one insert. A NULL default
+  takes the keys as a new object; a default that is neither NULL nor a JSON object refuses the
+  insert, naming the column. A NULL column writes no key, and with none supplied the column keeps
+  its default. A packed key is decoded before the legacy row is written;
 - an update sets only the keys whose column changed, on the stored object, so every other key
   stays, a concurrent commit to one included; a NULL removes the key. A stored value that is
-  neither NULL nor a JSON object refuses the update, naming the column.
+  neither NULL nor a JSON object refuses the update, naming the column. So does a `list?: true`
+  key whose stored value the column does not read whole: not an array, or an array holding an
+  element the read drops or reads as NULL. Writing the list would erase what the reader never
+  saw. The update locks the legacy row before these checks, so a value committed while it waits
+  is checked, not replaced.
 
 A packed key decodes to its legacy integer, and a uuid that is not a key of the kind fails with
 `not a key of this kind`. A NULL list element has no legacy value to write, so it is refused. On
@@ -189,15 +197,21 @@ and an update that leaves it alone writes nothing:
 - an extension state is stored in the extension table, and the legacy columns are held: an update
   keeps their stored values, and an insert takes the branch's `insert_through` constants, else
   the `:otherwise` clause's `set:`;
-- a legacy-encoded state writes its `set:` columns, holds the ones it leaves out, and clears the
-  extension state, which is storage, not history;
-- a `{:refuse, reason: ...}` state, a `derived:` state and a value no state answers are refused
-  with `BranchWriteRefused`, so a write never falls through to the fallback's `set:`; a `{:lossy,
-  to:, loss:}` state writes its `to:` state's `set:`.
+- a legacy-encoded state writes its `set:` columns, over any `insert_through` constant, holds the
+  ones it leaves out as an extension state does, and clears the extension state, which is
+  storage, not history;
+- a `{:refuse, reason: ...}` state, a `derived:` state, a value no state answers and an update
+  to NULL are refused with `BranchWriteRefused`, so a write never falls through to the
+  fallback's `set:`; a `{:lossy, to:, loss:}` state writes the `set:` of its `to:` state's
+  clause that has one.
+
+An insert that leaves the column NULL does not supply it: the legacy row takes the
+`insert_through` constants, else the `:otherwise` clause's `set:`, and no extension state is
+stored.
 
 A value may be answered twice, as an extension state and by a legacy guard or `:otherwise`: the
-read takes the extension state first, and a write takes the first clause in declared order. A
-legacy column every clause that takes a write holds is never assigned. On a `:dual_write` branch
+read takes the extension state first, and a write takes the first clause in declared order. An
+update never assigns a legacy column every clause that takes a write holds. On a `:dual_write` branch
 the compiler refuses a legacy column that a `collapse` writes and another mapping writes too, and
 a `touch()` in a `set:`. `lens_kinds/2` reports the column as an `:expression`.
 
@@ -250,7 +264,8 @@ the branch is at `:dual_write` and declares `insert_through`. Naming the branch
 is the host's per-row choice; nothing else changes. The legacy table allocates
 its own key (whatever default its schema carries — the route writes no key
 column), the trigger inserts the legacy row with the branch's plain `map`
-columns, its `json_key` columns, its `collapse` columns and the `set:` constants, upserts `extension` columns
+columns, its `collapse` columns and the `set:` constants, merges its `json_key`
+columns into the jsonb column's default, upserts `extension` columns
 into the extension
 table under the key the new row derives, and returns the view row of that key:
 `RETURNING` carries the key and every default, with `__branch` naming the legacy

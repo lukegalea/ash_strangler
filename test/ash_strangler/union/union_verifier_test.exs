@@ -522,6 +522,13 @@ defmodule AshStrangler.UnionVerifierTest do
 
       assert :ok = VerifyUnion.verify(probe(read_only).spark_dsl_config())
     end
+
+    test "a map whose expression is a bare reference to the jsonb column is a map of it" do
+      beside = @member <> "\nmap :raw, from: expr(metadata)"
+
+      assert rejection(json_union(beside, "column :member, :uuid\ncolumn :raw, :string")) =~
+               "column :raw is mapped from :metadata, whose keys json_key :member writes"
+    end
   end
 
   @agreements ~S"""
@@ -589,6 +596,23 @@ defmodule AshStrangler.UnionVerifierTest do
         )
 
       assert :ok = VerifyUnion.verify(probe(read_only).spark_dsl_config())
+    end
+
+    test "read_only?, because: and hit_policy, which a branch does not act on, are not options of its collapse" do
+      for {option, refused} <- [
+            {~s|read_only? true\nbecause "north writes it"|, "read_only?/1"},
+            {"hit_policy :unique", "hit_policy/1"}
+          ] do
+        stage = String.replace(@stage, "collapse :stage do", "collapse :stage do\n#{option}")
+
+        error =
+          assert_raise ExUnit.AssertionError, fn ->
+            probe(collapse_union(stage <> "\nextension [:note]"))
+          end
+
+        assert error.message =~ "probe did not compile"
+        assert error.message =~ "undefined function #{refused}"
+      end
     end
   end
 end
