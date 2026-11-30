@@ -571,9 +571,15 @@ defmodule AshStrangler.UnionVerifierTest do
       assert :ok = VerifyUnion.verify(probe(read_only).spark_dsl_config())
     end
 
-    test "read_only?, because: and hit_policy, which a branch does not act on, are not options of its collapse" do
+    test "read_only?, because and hit_policy, which a branch does not act on, are not options of its collapse" do
+      assert :ok =
+               VerifyUnion.verify(
+                 probe(collapse_union(@stage <> "\nextension [:note]")).spark_dsl_config()
+               )
+
       for {option, refused} <- [
-            {~s|read_only? true\nbecause "north writes it"|, "read_only?/1"},
+            {"read_only? true", "read_only?/1"},
+            {~s|because "north writes it"|, "because/1"},
             {"hit_policy :unique", "hit_policy/1"}
           ] do
         stage = String.replace(@stage, "collapse :stage do", "collapse :stage do\n#{option}")
@@ -585,7 +591,60 @@ defmodule AshStrangler.UnionVerifierTest do
 
         assert error.message =~ "probe did not compile"
         assert error.message =~ "undefined function #{refused}"
+        refute error.message =~ "collapse/2"
       end
+    end
+
+    test "a map whose expression is a bare reference to a column the collapse sets is another writer of it" do
+      beside = @stage <> "\nextension [:note]\nmap :checked, from: expr(verified)"
+      columns = "column :stage, :string\ncolumn :note, :string\ncolumn :checked, :boolean"
+
+      assert rejection(collapse_union(beside, columns)) =~
+               "collapse :stage writes :verified, which column :checked is also mapped from"
+    end
+
+    test "an insert through the branch that gives a column the collapse touches no value" do
+      no_value = ~S|insert_through because: "why", set: [processed: true]|
+
+      assert rejection(collapse_union(@stage <> "\nextension [:note]\n" <> no_value)) =~
+               "collapse :stage: an insert through the branch writes :verified, and neither " <>
+                 "`insert_through`'s `set:` nor the `:otherwise` state's `set:` gives it a value"
+
+      # A declared NULL is a value, and a collapse the insert does not write needs none.
+      for accepted <- [
+            ~S|insert_through because: "why", set: [processed: true, verified: nil]|,
+            ~S|insert_through [:title], because: "why", set: [processed: true]|
+          ] do
+        union = collapse_union(@stage <> "\nextension [:note]\n" <> accepted)
+        assert :ok = VerifyUnion.verify(probe(union).spark_dsl_config())
+      end
+    end
+
+    test "a value declared twice is refused, except an extension state followed by a legacy-encoded clause" do
+      twice = fn after_line, clause ->
+        stage = String.replace(@stage, after_line, after_line <> "\n  " <> clause)
+        collapse_union(stage <> "\nextension [:note]")
+      end
+
+      reviewing = "state :reviewing, representation: {:extension, :stage_state}"
+      live = "state :live, when: expr(processed == true), set: [verified: true]"
+
+      for {after_line, clause, kinds} <- [
+            {reviewing, ~S|state :reviewing, representation: {:refuse, reason: "no"}|,
+             "`{:extension, _}`, then `{:refuse, _}`: a write takes the first, so the `{:refuse, _}` clause never takes effect"},
+            {reviewing, "state :reviewing, when: expr(verified == true), derived: true",
+             "`{:extension, _}`, then `derived:`: a write takes the first, so the `derived:` clause never takes effect"},
+            {live, "state :live, representation: {:extension, :stage_state}",
+             "a legacy-encoded clause, then `{:extension, _}`: a write takes the first, so the `{:extension, _}` clause never takes effect"}
+          ] do
+        value = if after_line == live, do: ":live", else: ":reviewing"
+
+        assert rejection(twice.(after_line, clause)) =~
+                 "collapse :stage declares #{value} as #{kinds}"
+      end
+
+      pair = twice.(reviewing, "state :reviewing, when: expr(verified == true), set: [verified: true]")
+      assert :ok = VerifyUnion.verify(probe(pair).spark_dsl_config())
     end
   end
 end
