@@ -214,10 +214,10 @@ defmodule AshStrangler.Union.Info do
   @doc """
   The clause that takes a write of each value: the first in declared order. The verifier lets a
   value be declared twice only as an extension state followed by a legacy-encoded clause, which
-  only reads.
+  only reads. Values are compared as text, as the trigger compares them.
   """
   @spec collapse_clauses(Collapse.t()) :: [Collapse.State.t()]
-  def collapse_clauses(%Collapse{states: states}), do: Enum.uniq_by(states, & &1.value)
+  def collapse_clauses(%Collapse{states: states}), do: Enum.uniq_by(states, &to_string(&1.value))
 
   @doc "Whether a clause takes a write: every clause but a `{:refuse, _}` and a `derived:` one."
   @spec collapse_writes?(Collapse.State.t()) :: boolean()
