@@ -683,8 +683,8 @@ defmodule AshStrangler.Union.Sql do
   # evaluated here, with the supplied keys merged in. So the legacy row is written in one
   # statement, and a packed key that does not decode fails before it. A default that is neither
   # NULL nor a JSON object refuses a supplied key, never replaced; with none supplied the column
-  # takes its default as it is. A generated column refuses every insert: the INSERT names it, and
-  # its generation expression is not a default.
+  # takes its default as it is. A generated column refuses every insert that reaches here, one that
+  # writes its keys: the INSERT names it, and its generation expression is not a default.
   defp json_values_on_insert(b, json) do
     relation = Printer.literal(Twin.sql_relation(b.twin))
 

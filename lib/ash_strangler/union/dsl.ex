@@ -143,8 +143,9 @@ defmodule AshStrangler.Union.Dsl do
     guard refuses is a NULL element, and anything but an array is the empty array. A
     `:dual_write` branch writes the key back: an insert through the branch merges the supplied
     keys into the jsonb column's legacy default, and an update sets only the keys whose column
-    changed. A default or a stored value that is not a JSON object, and a generated jsonb column
-    on insert, are refused.
+    changed. A stored value, or (when a key is written) a default, that is neither NULL, JSON
+    null nor a JSON object is refused, and so is an insert that writes a key of a generated
+    jsonb column.
     """,
     examples: [
       ~S|json_key :member, from: :metadata, key: "memberId", kind: {Library.Keys, :member}|,

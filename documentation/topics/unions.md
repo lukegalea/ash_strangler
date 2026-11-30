@@ -149,9 +149,9 @@ At `:dual_write` the branch writes the key back:
   every other key the default holds stays and the legacy triggers see one insert. A NULL or JSON
   null default takes the keys as a new object; a default that is neither refuses the insert,
   naming the column. A NULL column writes no key, and with none supplied the column keeps its
-  default, so a NOT NULL column with no default needs a key. A generated jsonb column refuses
-  every insert through the branch, naming the column. A packed key is decoded before the legacy
-  row is written;
+  default, so a NOT NULL column with no default needs a key. An insert through a route that
+  writes keys of a generated jsonb column is refused, naming the column. A packed key is decoded
+  before the legacy row is written;
 - an update sets only the keys whose column changed, on the stored object, so every other key
   stays, a concurrent commit to one included; a NULL removes the key. A stored value that is
   neither NULL nor a JSON object refuses the update, naming the column. So does a `list?: true`
