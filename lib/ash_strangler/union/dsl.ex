@@ -314,7 +314,8 @@ defmodule AshStrangler.Union.Dsl do
     writes, minus the ones read from a legacy column that forms the key), its `json_key`
     columns and its `collapse` columns, upserts `extension` columns into the extension table,
     and refuses a supplied value for a column it cannot write (an expression, a constant, an
-    unmapped column, a `not_written_back` column, the key), unless `read_back` names it.
+    unmapped column, a `not_written_back` column, the key), unless `read_back` names it, which
+    it can for a column the branch reads from its twin.
     Without it, an insert naming the branch is refused and inserts land in the owned branch.
     """,
     examples: [
@@ -357,7 +358,7 @@ defmodule AshStrangler.Union.Dsl do
         expression derives legacy columns from, such as a tenant. The value must be supplied, and
         the insert is refused, naming the column, unless the view row of the new key reads it
         back. Each must be a declared column that is not the key, an extension column or one the
-        insert writes.
+        insert writes, and one the branch reads from its twin, not unmapped or a constant.
         """
       ],
       because: [

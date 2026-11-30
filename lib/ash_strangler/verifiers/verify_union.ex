@@ -476,7 +476,7 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
           dups(it.read_back, "insert_through read_back column"),
           for(
             a <- it.read_back,
-            do: read_back_problem(columns, key, a, extension, writes?)
+            do: read_back_problem(branch, columns, key, a, extension, writes?)
           )
         ])
     end
@@ -527,8 +527,8 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
   end
 
   # A `read_back` column is one the insert accepts a value for and checks on the new row, so it
-  # must be a view column the insert does not write.
-  defp read_back_problem(columns, key, a, extension, writes?) do
+  # must be a view column the insert does not write, which the branch reads from its twin.
+  defp read_back_problem(branch, columns, key, a, extension, writes?) do
     cond do
       a == key ->
         "`insert_through` reads back #{inspect(a)}, which is the key: the legacy table allocates the key itself"
@@ -541,6 +541,14 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
 
       writes?.(a) ->
         "`insert_through` reads back #{inspect(a)}, which the insert writes"
+
+      Enum.any?(branch.mappings, &(match?(%Unmapped{}, &1) and a in &1.attributes)) ->
+        "`insert_through` reads back #{inspect(a)}, which the branch reads as NULL: " <>
+          "the new row could never read back the value supplied"
+
+      Enum.any?(branch.mappings, &match?(%Constant{attribute: ^a}, &1)) ->
+        "`insert_through` reads back #{inspect(a)}, which the branch reads as a constant: " <>
+          "the new row reads it the same whatever the insert writes"
 
       true ->
         []

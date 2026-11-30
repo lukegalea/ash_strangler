@@ -327,9 +327,10 @@ legacy table cannot take it as is:
   the twin's, and need not be view columns); `read_back: [:a]` names the view columns the insert
   accepts and checks on the new row. Refused on a branch that is not at `:dual_write`, on the
   owned branch, on a `set:` column the twin lacks or types incompatibly, on a `set:` expression
-  that reads a column the union does not declare, on a named column the insert cannot write, and
-  on a `read_back` column that is not declared, is the key, is an extension column or is one the
-  insert writes.
+  that reads a column the union does not declare, the key, or a column the insert neither writes,
+  stores in the extension table nor names in `read_back`, on a named column the insert cannot
+  write, and on a `read_back` column that is not declared, is the key, is an extension column, is
+  one the insert writes, or is one the branch leaves unmapped or gives a constant.
 - `security_definer true` on the union: the trigger functions are `SECURITY DEFINER SET search_path =
   pg_catalog`, so a role needs privileges on the view only. Every relation the triggers name is
   schema-qualified, so each twin must declare a schema, and `uuid_generate_v5` is qualified with

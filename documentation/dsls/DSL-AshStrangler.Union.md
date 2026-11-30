@@ -597,7 +597,8 @@ The insert writes the branch's plain `map` columns (the columns a `:dual_write` 
 writes, minus the ones read from a legacy column that forms the key), its `json_key`
 columns and its `collapse` columns, upserts `extension` columns into the extension table,
 and refuses a supplied value for a column it cannot write (an expression, a constant, an
-unmapped column, a `not_written_back` column, the key), unless `read_back` names it.
+unmapped column, a `not_written_back` column, the key), unless `read_back` names it, which
+it can for a column the branch reads from its twin.
 Without it, an insert naming the branch is refused and inserts land in the owned branch.
 
 
@@ -628,7 +629,7 @@ insert_through because: "the south system files each visit under its site",
 |------|------|---------|------|
 | [`because`](#union-legacy-insert_through-because){: #union-legacy-insert_through-because .spark-required} | `String.t` |  | Why inserts take this route. |
 | [`set`](#union-legacy-insert_through-set){: #union-legacy-insert_through-set } | `keyword` | `[]` | Legacy columns the insert sets, each to a constant (`set: [processed: true]`) or to an `expr(...)` over the incoming view row's columns. An expression is a backward-side derivation, as in a `collapse` clause's `set:`: it is printed through the trigger frame, cast to the legacy column's type, and makes no invertibility claim. It reads only columns the insert writes, stores in the extension table or names in `read_back`, which has the new row prove it; any other reads NULL on an insert, so the compiler refuses it. |
-| [`read_back`](#union-legacy-insert_through-read_back){: #union-legacy-insert_through-read_back } | `list(atom)` | `[]` | View columns the insert does not write but accepts a value for, typically one a `set:` expression derives legacy columns from, such as a tenant. The value must be supplied, and the insert is refused, naming the column, unless the view row of the new key reads it back. Each must be a declared column that is not the key, an extension column or one the insert writes. |
+| [`read_back`](#union-legacy-insert_through-read_back){: #union-legacy-insert_through-read_back } | `list(atom)` | `[]` | View columns the insert does not write but accepts a value for, typically one a `set:` expression derives legacy columns from, such as a tenant. The value must be supplied, and the insert is refused, naming the column, unless the view row of the new key reads it back. Each must be a declared column that is not the key, an extension column or one the insert writes, and one the branch reads from its twin, not unmapped or a constant. |
 
 
 
@@ -730,7 +731,8 @@ The insert writes the branch's plain `map` columns (the columns a `:dual_write` 
 writes, minus the ones read from a legacy column that forms the key), its `json_key`
 columns and its `collapse` columns, upserts `extension` columns into the extension table,
 and refuses a supplied value for a column it cannot write (an expression, a constant, an
-unmapped column, a `not_written_back` column, the key), unless `read_back` names it.
+unmapped column, a `not_written_back` column, the key), unless `read_back` names it, which
+it can for a column the branch reads from its twin.
 Without it, an insert naming the branch is refused and inserts land in the owned branch.
 
 
@@ -761,7 +763,7 @@ insert_through because: "the south system files each visit under its site",
 |------|------|---------|------|
 | [`because`](#union-owned-insert_through-because){: #union-owned-insert_through-because .spark-required} | `String.t` |  | Why inserts take this route. |
 | [`set`](#union-owned-insert_through-set){: #union-owned-insert_through-set } | `keyword` | `[]` | Legacy columns the insert sets, each to a constant (`set: [processed: true]`) or to an `expr(...)` over the incoming view row's columns. An expression is a backward-side derivation, as in a `collapse` clause's `set:`: it is printed through the trigger frame, cast to the legacy column's type, and makes no invertibility claim. It reads only columns the insert writes, stores in the extension table or names in `read_back`, which has the new row prove it; any other reads NULL on an insert, so the compiler refuses it. |
-| [`read_back`](#union-owned-insert_through-read_back){: #union-owned-insert_through-read_back } | `list(atom)` | `[]` | View columns the insert does not write but accepts a value for, typically one a `set:` expression derives legacy columns from, such as a tenant. The value must be supplied, and the insert is refused, naming the column, unless the view row of the new key reads it back. Each must be a declared column that is not the key, an extension column or one the insert writes. |
+| [`read_back`](#union-owned-insert_through-read_back){: #union-owned-insert_through-read_back } | `list(atom)` | `[]` | View columns the insert does not write but accepts a value for, typically one a `set:` expression derives legacy columns from, such as a tenant. The value must be supplied, and the insert is refused, naming the column, unless the view row of the new key reads it back. Each must be a declared column that is not the key, an extension column or one the insert writes, and one the branch reads from its twin, not unmapped or a constant. |
 
 
 
