@@ -17,6 +17,13 @@ Requires Elixir 1.20 or later.
 
 ### Features
 
+- **A facade `route`: one write over a value.** `route :set_state, attribute:
+  :state, writes: [...], because: "..."` adds a generic action that takes the
+  attribute's value and runs the facade `write` that sets it to that value. A
+  value none of them sets is refused before any source action runs, naming
+  the attribute and the value and quoting `because:`; an argument the chosen
+  write does not accept is refused, not dropped. `VerifyWrites` checks that
+  each named write sets the attribute by value, each to its own value.
 - **`AshStrangler.Facade`: a resource over resources.** A facade is an Ash
   resource with no storage of its own (`data_layer: Ash.DataLayer.Simple`)
   that gives a different vocabulary to the rows of one source resource. It

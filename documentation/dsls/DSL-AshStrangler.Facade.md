@@ -84,6 +84,7 @@ on the source.
  * [hide](#facade-hide)
  * [defer](#facade-defer)
  * [write](#facade-write)
+ * [route](#facade-route)
 
 
 
@@ -704,6 +705,52 @@ write :set_estimate, via: :set_estimate, accepts: [:effort_minutes]
 ### Introspection
 
 Target: `AshStrangler.Facade.WriteSpec`
+
+### facade.route
+```elixir
+route name
+```
+
+
+One write over a facade attribute's value: a generic action that takes the
+value and runs the `write` whose `sets:` gives the attribute that value.
+`writes:` names those writes; each must set `attribute:` by value, each to
+a different value. A value no named write sets is refused before any source
+action runs, naming the attribute, the value and the `because:` text, which
+is required: a value the vocabulary has but cannot write is a decision, and
+the refusal says why. The action also takes every argument the named writes
+accept; one the chosen write does not accept is refused, never dropped.
+
+
+
+
+### Examples
+```
+route :set_state, attribute: :state, writes: [:finish, :drop], because: "A task is reopened by its owner, not here."
+```
+
+
+
+### Arguments
+
+| Name | Type | Default | Docs |
+|------|------|---------|------|
+| [`name`](#facade-route-name){: #facade-route-name .spark-required} | `atom` |  | The name of the facade's generic action. |
+### Options
+
+| Name | Type | Default | Docs |
+|------|------|---------|------|
+| [`attribute`](#facade-route-attribute){: #facade-route-attribute .spark-required} | `atom` |  | The facade attribute whose value picks the write. |
+| [`writes`](#facade-route-writes){: #facade-route-writes .spark-required} | `list(atom)` |  | The facade's `write`s, each setting `attribute:` to one value. |
+| [`because`](#facade-route-because){: #facade-route-because .spark-required} | `String.t` |  | Why a value none of `writes:` sets cannot be written through this facade. |
+
+
+
+
+
+### Introspection
+
+Target: `AshStrangler.Facade.RouteSpec`
 
 
 

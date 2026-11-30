@@ -135,6 +135,12 @@ defmodule AshStrangler.Test.Facades.Task do
       accept [:estimate_minutes]
     end
 
+    # Dropping a task records the effort already spent on it.
+    update :cancel do
+      accept [:estimate_minutes]
+      change set_attribute(:status, :cancelled)
+    end
+
     # An argument copied into a column: the column is not in `accept`, the
     # argument reaches it through `set_attribute`.
     update :annotate do
@@ -161,7 +167,7 @@ end
 defmodule AshStrangler.Test.Facades.WorkItem do
   @moduledoc """
   The facade over the Task: rename, decode, hidden and deferred attributes,
-  and one write by value and one by acceptance.
+  writes by value and by acceptance, and a route over the state.
   """
   use Ash.Resource,
     domain: AshStrangler.Test.Facades,
@@ -196,7 +202,14 @@ defmodule AshStrangler.Test.Facades.WorkItem do
     defer :legacy_ref
 
     write(:finish, via: :complete, sets: [state: :finished])
+    write(:drop, via: :cancel, sets: [state: :cancelled], accepts: [:effort_minutes])
     write(:set_estimate, via: :set_estimate, accepts: [:effort_minutes])
+
+    route(:set_state,
+      attribute: :state,
+      writes: [:finish, :drop],
+      because: "A task is reopened by its owner, not through this vocabulary."
+    )
   end
 end
 

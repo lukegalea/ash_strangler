@@ -412,6 +412,94 @@ defmodule AshStrangler.Facade.VerifiersTest do
     end
   end
 
+  describe "routes" do
+    @routed """
+    write :finish, via: :complete, sets: [state: :finished]
+    write :drop, via: :cancel, sets: [state: :cancelled]
+    write :annotate, via: :annotate, accepts: [:notes]
+    """
+
+    test "a route naming no write of the facade does not compile, naming it" do
+      body =
+        route_body(
+          ~S|route :set_state, attribute: :state, writes: [:finish, :reopen], because: "No."|
+        )
+
+      message = assert_rejected_by(AshStrangler.Facade.Verifiers.VerifyWrites, body)
+      assert message =~ ":reopen, which is no `write`"
+    end
+
+    test "a route naming a write that does not set its attribute by value does not compile" do
+      body =
+        route_body(
+          ~S|route :set_state, attribute: :state, writes: [:finish, :annotate], because: "No."|
+        )
+
+      message = assert_rejected_by(AshStrangler.Facade.Verifiers.VerifyWrites, body)
+      assert message =~ "`write :annotate`, which does not set :state by value"
+    end
+
+    test "a route over an attribute no lens produces does not compile" do
+      body =
+        route_body(~S|route :set_colour, attribute: :colour, writes: [:finish], because: "No."|)
+
+      message = assert_rejected_by(AshStrangler.Facade.Verifiers.VerifyWrites, body)
+      assert message =~ "routes on :colour, which no lens produces"
+    end
+
+    test "two writes of a route that set one value do not compile" do
+      body =
+        route_body(
+          ~S|write :close, via: :complete, sets: [state: :finished]| <>
+            "\n" <>
+            ~S|route :set_state, attribute: :state, writes: [:finish, :close], because: "No."|
+        )
+
+      message = assert_rejected_by(AshStrangler.Facade.Verifiers.VerifyWrites, body)
+      assert message =~ "all set :state to :finished"
+    end
+
+    test "a correct route compiles" do
+      body =
+        route_body(
+          ~S|route :set_state, attribute: :state, writes: [:finish, :drop], because: "No."|
+        )
+
+      assert :ok = verify_compiles(body)
+    end
+
+    test "a route without `because:` does not compile" do
+      assert_raise Spark.Error.DslError, ~r/because/, fn ->
+        define(
+          route_body(~S|route :set_state, attribute: :state, writes: [:finish]|),
+          AshStrangler.Test.Facades
+        )
+      end
+    end
+  end
+
+  defp route_body(route) do
+    """
+    facade do
+      source AshStrangler.Test.Facades.Task
+
+      map :id, from: :id
+      map :title, from: :name
+      map :notes, from: :internal_notes
+
+      decode :state, from: :status,
+        values: %{open: :new, done: :finished, cancelled: :cancelled}
+
+      hide :org_id, because: "The probe has no tenants."
+      hide :estimate_minutes, because: "The probe does not show effort."
+      defer :legacy_ref
+
+    #{@routed}
+      #{route}
+    end
+    """
+  end
+
   defp write_body(write) do
     """
     facade do

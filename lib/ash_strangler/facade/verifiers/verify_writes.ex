@@ -28,6 +28,9 @@ defmodule AshStrangler.Facade.Verifiers.VerifyWrites do
       column with `set_attribute(column, arg(name))` — so the write is refused
       before it can silently do nothing.
 
+  Every `route` names writes of this facade, each setting the routed attribute
+  by value and no two to the same value.
+
   The facade's primary key is exactly one attribute, since the generated
   action takes it as one `id` argument.
   """
@@ -69,9 +72,11 @@ defmodule AshStrangler.Facade.Verifiers.VerifyWrites do
          )}
 
       true ->
-        dsl
-        |> Info.writes()
+        writes = Info.writes(dsl)
+
+        writes
         |> Enum.flat_map(&problems(&1, source, lenses))
+        |> Enum.concat(Enum.flat_map(Info.routes(dsl), &route_problems(&1, writes, lenses)))
         |> case do
           [] ->
             :ok
@@ -105,6 +110,50 @@ defmodule AshStrangler.Facade.Verifiers.VerifyWrites do
       sets_problems(write, action, source, lenses),
       accepts_problems(write, action, source, lenses)
     ])
+  end
+
+  # A route picks one of its writes by value, so each must be a `write` of this
+  # facade that sets the routed attribute by value, each to its own value. The
+  # writes themselves are checked against their source actions above.
+  defp route_problems(route, writes, lenses) do
+    named = Enum.filter(writes, &(&1.name in route.writes))
+
+    Enum.concat([
+      for name <- route.writes, name not in Enum.map(writes, & &1.name) do
+        "`route #{inspect(route.name)}` names #{inspect(name)}, which is no `write` of " <>
+          "this facade. A route runs one of the facade's writes."
+      end,
+      route_attribute_problems(route, lenses),
+      for write <- named, !Keyword.has_key?(write.sets, route.attribute) do
+        "`route #{inspect(route.name)}` names `write #{inspect(write.name)}`, which does " <>
+          "not set #{inspect(route.attribute)} by value (`sets: #{inspect(write.sets)}`). " <>
+          "A route picks its write by the value it sets."
+      end,
+      for {value, [_, _ | _] = same} <-
+            named
+            |> Enum.filter(&Keyword.has_key?(&1.sets, route.attribute))
+            |> Enum.group_by(&Keyword.fetch!(&1.sets, route.attribute)) do
+        "`route #{inspect(route.name)}` names #{Enum.map_join(same, " and ", &inspect(&1.name))}, " <>
+          "which all set #{inspect(route.attribute)} to #{inspect(value)}. One value picks one write."
+      end,
+      if(route.writes == [],
+        do: ["`route #{inspect(route.name)}` names no writes. Name the writes it picks from."],
+        else: []
+      )
+    ])
+  end
+
+  defp route_attribute_problems(route, lenses) do
+    case Map.get(lenses, route.attribute) do
+      nil ->
+        [
+          "`route #{inspect(route.name)}` routes on #{inspect(route.attribute)}, which no " <>
+            "lens produces."
+        ]
+
+      _lens ->
+        []
+    end
   end
 
   defp via_problems(nil, write, source) do

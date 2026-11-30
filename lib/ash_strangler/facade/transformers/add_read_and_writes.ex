@@ -9,7 +9,10 @@ defmodule AshStrangler.Facade.Transformers.AddReadAndWrites do
   A manual read `:read`, primary, running `AshStrangler.Facade.Read` — the one
   read action a facade is allowed to declare — when the facade declares none.
   And one generic action per `write`, taking the facade primary key plus one
-  argument per accepted attribute, returning the facade record. The generic
+  argument per accepted attribute, returning the facade record; and one per
+  `route`, taking the primary key, the routed attribute and every argument its
+  writes accept, each optional, since the write the value picks decides which
+  it needs. The generic
   actions are declared here rather than left to the user because they are
   derived from the `write` entities, like everything else on a facade: nothing
   is kept in sync by hand.
@@ -31,9 +34,18 @@ defmodule AshStrangler.Facade.Transformers.AddReadAndWrites do
         Transformer.add_entity(dsl, [:actions], read_action(), type: :append)
       end
 
-    AshStrangler.Facade.Info.writes(dsl)
-    |> Enum.reduce(dsl, fn write, dsl ->
-      Transformer.add_entity(dsl, [:actions], generic_action(write, facade, dsl), type: :append)
+    writes = AshStrangler.Facade.Info.writes(dsl)
+
+    dsl =
+      Enum.reduce(writes, dsl, fn write, dsl ->
+        Transformer.add_entity(dsl, [:actions], generic_action(write, facade, dsl), type: :append)
+      end)
+
+    AshStrangler.Facade.Info.routes(dsl)
+    |> Enum.reduce(dsl, fn route, dsl ->
+      Transformer.add_entity(dsl, [:actions], route_action(route, writes, facade, dsl),
+        type: :append
+      )
     end)
     |> then(&{:ok, &1})
   end
@@ -79,6 +91,62 @@ defmodule AshStrangler.Facade.Transformers.AddReadAndWrites do
       run: {AshStrangler.Facade.Write, []},
       arguments: arguments(write, dsl)
     }
+  end
+
+  defp route_action(route, writes, facade, dsl) do
+    routed = Enum.filter(writes, &(&1.name in route.writes))
+
+    accepts =
+      routed
+      |> Enum.flat_map(& &1.accepts)
+      |> Enum.uniq()
+      # A routed attribute is the route's own argument, never an accepted one.
+      |> Enum.reject(&(&1 == route.attribute))
+
+    attributes = attribute_map(dsl)
+
+    %Action{
+      name: route.name,
+      returns: Ash.Type.Struct,
+      constraints: [instance_of: facade],
+      run: {AshStrangler.Facade.Write, []},
+      arguments:
+        id_argument(attributes, primary_key(attributes)) ++
+          routed_argument(attributes, route.attribute) ++
+          Enum.map(accepts, &argument(Map.fetch!(attributes, &1), true))
+    }
+  end
+
+  # `VerifyWrites` names a route over an attribute the facade lacks; until it
+  # does, the action takes no argument for it.
+  defp routed_argument(attributes, name) do
+    case Map.fetch(attributes, name) do
+      {:ok, attribute} -> [argument(attribute, false)]
+      :error -> []
+    end
+  end
+
+  defp argument(attribute, allow_nil?) do
+    %Argument{
+      name: attribute.name,
+      type: attribute.type,
+      constraints: attribute.constraints,
+      allow_nil?: allow_nil?,
+      sensitive?: attribute.sensitive?
+    }
+  end
+
+  defp attribute_map(dsl) do
+    dsl
+    |> Ash.Resource.Info.attributes()
+    |> Map.new(&{&1.name, &1})
+  end
+
+  defp primary_key(attributes) do
+    attributes
+    |> Map.values()
+    |> Enum.filter(& &1.primary_key?)
+    |> Enum.map(& &1.name)
   end
 
   # The `id` argument is the facade primary key — a facade with a composite key
