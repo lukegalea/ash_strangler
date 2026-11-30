@@ -423,6 +423,25 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
         skipped = Info.not_written_back(branch)
         set_columns = Keyword.keys(it.set)
 
+        # What the insert writes: a column it can write, of the write list if one narrows it.
+        writes? = fn a ->
+          (it.columns == [] or a in it.columns) and
+            insert_column_problem(
+              branch,
+              columns,
+              key,
+              a,
+              key_sources,
+              extension,
+              skipped,
+              set_columns
+            ) == []
+        end
+
+        # What a derivation can read on the incoming row: a column the insert writes, stores in
+        # the extension table or reads back. Any other is NULL there, or refused when supplied.
+        readable? = fn a -> writes?.(a) or a in extension or a in it.read_back end
+
         List.flatten([
           if(
             branch.phase != :dual_write,
@@ -452,22 +471,12 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
           ),
           for(
             {column, value} <- it.set,
-            do: set_problem(branch, columns, column, value, key_sources)
+            do: set_problem(branch, columns, key, column, value, key_sources, readable?)
           ),
           dups(it.read_back, "insert_through read_back column"),
           for(
             a <- it.read_back,
-            do:
-              read_back_problem(
-                branch,
-                columns,
-                key,
-                a,
-                key_sources,
-                extension,
-                skipped,
-                set_columns
-              )
+            do: read_back_problem(columns, key, a, extension, writes?)
           )
         ])
     end
@@ -519,7 +528,7 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
 
   # A `read_back` column is one the insert accepts a value for and checks on the new row, so it
   # must be a view column the insert does not write.
-  defp read_back_problem(branch, columns, key, a, key_sources, extension, skipped, set_columns) do
+  defp read_back_problem(columns, key, a, extension, writes?) do
     cond do
       a == key ->
         "`insert_through` reads back #{inspect(a)}, which is the key: the legacy table allocates the key itself"
@@ -530,8 +539,7 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
       a in extension ->
         "`insert_through` reads back #{inspect(a)}, which is stored in the extension table"
 
-      insert_column_problem(branch, columns, key, a, key_sources, extension, skipped, set_columns) ==
-          [] ->
+      writes?.(a) ->
         "`insert_through` reads back #{inspect(a)}, which the insert writes"
 
       true ->
@@ -539,7 +547,7 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
     end
   end
 
-  defp set_problem(branch, columns, column, value, key_sources) do
+  defp set_problem(branch, columns, key, column, value, key_sources, readable?) do
     twin = branch.twin
 
     cond do
@@ -550,7 +558,7 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
         "`insert_through` sets #{inspect(column)}, which forms the row's key: the legacy table allocates the key itself"
 
       InsertThrough.derivation?(value) ->
-        derivation_problems(column, value, columns)
+        derivation_problems(column, value, columns, key, readable?)
 
       problem = constant_type_problem(twin, column, value) ->
         problem
@@ -560,10 +568,29 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
     end
   end
 
-  # A derivation reads the incoming view row: the union's own columns, never a relationship.
-  defp derivation_problems(column, value, columns) do
-    for {path, ref} <- Expr.refs(value), path != [] or ref not in columns do
-      "`insert_through` sets #{inspect(column)} from #{inspect(ref)}, which is not a declared column"
+  # A derivation reads the incoming view row: the union's own columns, never a relationship,
+  # and only those the row holds when the INSERT runs.
+  defp derivation_problems(column, value, columns, key, readable?) do
+    for {path, ref} <- Expr.refs(value),
+        problem <- List.wrap(derivation_ref_problem(path, ref, columns, key, readable?)) do
+      "`insert_through` sets #{inspect(column)} from #{inspect(ref)}, #{problem}"
+    end
+  end
+
+  defp derivation_ref_problem(path, ref, columns, key, readable?) do
+    cond do
+      path == [] and ref == key ->
+        "which is the key: the legacy table allocates it after the insert"
+
+      path != [] or ref not in columns ->
+        "which is not a declared column"
+
+      readable?.(ref) ->
+        nil
+
+      true ->
+        "which the insert does not write: a derivation reads only a column the insert writes, " <>
+          "stores in the extension table or names in `read_back:`"
     end
   end
 

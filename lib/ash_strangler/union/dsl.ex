@@ -344,8 +344,9 @@ defmodule AshStrangler.Union.Dsl do
         Legacy columns the insert sets, each to a constant (`set: [processed: true]`) or to an
         `expr(...)` over the incoming view row's columns. An expression is a backward-side
         derivation, as in a `collapse` clause's `set:`: it is printed through the trigger frame,
-        cast to the legacy column's type, and makes no invertibility claim. Name the columns it
-        reads in `read_back` to have the new row prove it.
+        cast to the legacy column's type, and makes no invertibility claim. It reads only columns
+        the insert writes, stores in the extension table or names in `read_back`, which has the
+        new row prove it; any other reads NULL on an insert, so the compiler refuses it.
         """
       ],
       read_back: [

@@ -294,7 +294,9 @@ insert_through because: "the south system files each visit under its site",
 
 A `set:` expression is a backward-side derivation, as in a `collapse` clause's
 `set:`: it reads the incoming view row (`NEW."site"`), is cast to the legacy
-column's type, and makes no invertibility claim. A `read_back` column is
+column's type, and makes no invertibility claim. It may read only a column the
+insert writes, stores in the extension table or names in `read_back`; the
+compiler refuses any other, which reads NULL on an insert. A `read_back` column is
 accepted when supplied and refused when NULL. After the legacy row and its
 extension row are written, the insert is refused, naming the column, unless the
 view row of the new key reads the supplied value back, so a derivation that
