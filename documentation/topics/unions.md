@@ -199,7 +199,9 @@ and an update that leaves it alone writes nothing:
   the `:otherwise` clause's `set:`;
 - a legacy-encoded state writes its `set:` columns, over any `insert_through` constant, holds the
   ones it leaves out as an extension state does, and clears the extension state, which is
-  storage, not history;
+  storage, not history. A write is not re-checked: the row reads back whatever the guards give
+  over the stored columns, as for a shared-row collapse, so a clause's `set:` should name every
+  column its own guard reads;
 - a `{:refuse, reason: ...}` state, a `derived:` state, a value no state answers and an update
   to NULL are refused with `BranchWriteRefused`, so a write never falls through to the
   fallback's `set:`; a `{:lossy, to:, loss:}` state writes the `set:` of its `to:` state's
@@ -207,13 +209,16 @@ and an update that leaves it alone writes nothing:
 
 An insert that leaves the column NULL does not supply it: the legacy row takes the
 `insert_through` constants, else the `:otherwise` clause's `set:`, and no extension state is
-stored.
+stored. The compiler refuses an `insert_through` that leaves a legacy column the collapse touches
+with neither: name it in one of them (`seen_at: nil` for NULL).
 
-A value may be answered twice, as an extension state and by a legacy guard or `:otherwise`: the
-read takes the extension state first, and a write takes the first clause in declared order. An
-update never assigns a legacy column every clause that takes a write holds. On a `:dual_write` branch
-the compiler refuses a legacy column that a `collapse` writes and another mapping writes too, and
-a `touch()` in a `set:`. `lens_kinds/2` reports the column as an `:expression`.
+A value may be declared twice only as an extension state followed by a legacy-encoded clause (a
+`when:` guard or `:otherwise`, with a `set:`): the read takes the extension state first, and a
+write takes the extension state. The compiler refuses any other repeat, whose later clause would
+never take effect. An update never assigns a legacy column every clause that takes a write holds.
+On a `:dual_write` branch the compiler refuses a legacy column that a `collapse` writes and another
+mapping writes too. On any branch it refuses a `touch()` in a `set:`. `lens_kinds/2` reports the
+column as an `:expression`.
 
 ## What is generated
 

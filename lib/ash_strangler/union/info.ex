@@ -212,8 +212,9 @@ defmodule AshStrangler.Union.Info do
     do: states |> Enum.flat_map(&Keyword.keys(&1.set || [])) |> Enum.uniq()
 
   @doc """
-  The clause that takes a write of each value: the first in declared order. A later clause for
-  the same value only reads, so a value may be an extension state and the legacy fallback at once.
+  The clause that takes a write of each value: the first in declared order. The verifier lets a
+  value be declared twice only as an extension state followed by a legacy-encoded clause, which
+  only reads.
   """
   @spec collapse_clauses(Collapse.t()) :: [Collapse.State.t()]
   def collapse_clauses(%Collapse{states: states}), do: Enum.uniq_by(states, & &1.value)
@@ -256,15 +257,19 @@ defmodule AshStrangler.Union.Info do
 
   @doc """
   The legacy columns a branch's collapses write: on an update, each column set by a clause that
-  takes a write; on an insert through the branch, each column they touch.
+  takes a write; on an insert through the branch that writes the collapse, each column it
+  touches. A collapse that is `not_written_back` writes none.
   """
   @spec collapse_writes(Legacy.t()) :: [atom()]
   def collapse_writes(%Legacy{} = branch) do
-    insert? = insert_through(branch) != nil
+    it = insert_through(branch)
+    skipped = not_written_back(branch)
 
     for collapse <- collapses(branch),
+        collapse.attribute not in skipped,
+        inserted? <- [it != nil and (it.columns == [] or collapse.attribute in it.columns)],
         column <- collapse_columns(collapse),
-        insert? or set_by_a_clause?(collapse, column),
+        inserted? or set_by_a_clause?(collapse, column),
         uniq: true,
         do: column
   end
