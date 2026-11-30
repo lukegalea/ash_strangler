@@ -11,6 +11,9 @@ defmodule AshStrangler.Facade.Write do
   conveniences:
 
   0. A source with a tenant strategy refuses a write that carries no tenant.
+     A `route` then picks its write by the value asked for; a value no write
+     sets, or an argument the picked write does not accept, is refused here,
+     before the row is read.
   1. `as_of` on a facade write is refused **before anything runs**. A facade
      write takes effect now; there is no version of "change the past through
      this vocabulary" (ADR 0083 decision 5; ADR 0049 invariant 7).
@@ -39,7 +42,7 @@ defmodule AshStrangler.Facade.Write do
 
   alias Ash.Error.Changes.InvalidAttribute
   alias Ash.Error.Query.NotFound
-  alias AshStrangler.{Eval, Facade.Info, Facade.Record}
+  alias AshStrangler.{Eval, Facade.Info, Facade.Record, Facade.WriteSpec}
 
   @impl true
   def run(input, _opts, context) do
@@ -57,10 +60,11 @@ defmodule AshStrangler.Facade.Write do
       lenses = Info.lenses(facade)
 
       with :ok <- tenant_required(facade, source, context),
+           {:ok, write} <- write(facade, input),
            {:ok, source_row} <- source_row(facade, source, input, context),
-           {:ok, source_input} <- source_input(facade, source, input, source_row) do
+           {:ok, source_input} <- source_input(write, facade, source, input, source_row) do
         source_row
-        |> Ash.Changeset.for_update(via(input), source_input, source_opts(context))
+        |> Ash.Changeset.for_update(write.via, source_input, source_opts(context))
         # The record the write returns is the one a read returns, so the
         # update loads the same source calculations and aggregates the lenses
         # read (`AshStrangler.Facade.Record`).
@@ -95,11 +99,70 @@ defmodule AshStrangler.Facade.Write do
       if(authorize? != nil, do: [authorize?: authorize?], else: [])
   end
 
-  defp via(input) do
-    input.resource
-    |> Info.writes()
-    |> Enum.find(&(&1.name == input.action.name))
-    |> Map.fetch!(:via)
+  # The write this action runs: its own `write`, or, for a `route`, the write
+  # whose `sets:` gives the routed attribute the value the caller asked for.
+  # Both refusals come before the row is read, so they say nothing about it.
+  defp write(facade, input) do
+    writes = Info.writes(facade)
+
+    case Enum.find(writes, &(&1.name == input.action.name)) do
+      %WriteSpec{} = write ->
+        {:ok, write}
+
+      nil ->
+        route = Enum.find(Info.routes(facade), &(&1.name == input.action.name))
+        routed(route, Enum.filter(writes, &(&1.name in route.writes)), input)
+    end
+  end
+
+  defp routed(route, writes, input) do
+    value = input.arguments[route.attribute]
+
+    case Enum.find(writes, &(Keyword.fetch(&1.sets, route.attribute) == {:ok, value})) do
+      nil ->
+        {:error,
+         InvalidAttribute.exception(
+           field: route.attribute,
+           value: value,
+           message:
+             "#{inspect(route.attribute)} cannot be set to #{inspect(value)} through this " <>
+               "facade: #{route.because} #{reachable(route, writes)}"
+         )}
+
+      write ->
+        unaccepted(route, write, input)
+    end
+  end
+
+  defp reachable(_route, []), do: "No value can be set through it."
+
+  defp reachable(route, writes) do
+    "It can be set to " <>
+      Enum.map_join(writes, ", ", &inspect(Keyword.fetch!(&1.sets, route.attribute))) <> "."
+  end
+
+  # An argument the chosen write does not accept is refused, never dropped: the
+  # caller sent a value that this write would not store.
+  defp unaccepted(route, write, input) do
+    case Enum.find(Map.keys(input.arguments), &unaccepted?(&1, route, write, input)) do
+      nil ->
+        {:ok, write}
+
+      argument ->
+        {:error,
+         InvalidAttribute.exception(
+           field: argument,
+           message:
+             "#{inspect(argument)} is not written when #{inspect(route.attribute)} is " <>
+               "#{inspect(input.arguments[route.attribute])}: `#{write.name}` accepts " <>
+               "#{inspect(write.accepts)}."
+         )}
+    end
+  end
+
+  defp unaccepted?(argument, route, write, input) do
+    argument != route.attribute and argument not in write.accepts and
+      argument not in Ash.Resource.Info.primary_key(input.resource)
   end
 
   # The row is found through the primary key lens's reverse direction: the
@@ -130,12 +193,7 @@ defmodule AshStrangler.Facade.Write do
     Enum.reduce(Record.load_fields(Info.lenses(facade), source), query, &Ash.Query.load(&2, &1))
   end
 
-  defp source_input(facade, source, input, source_row) do
-    write =
-      facade
-      |> Info.writes()
-      |> Enum.find(&(&1.name == input.action.name))
-
+  defp source_input(write, facade, source, input, source_row) do
     lenses = Info.lenses(facade)
 
     accepted = accepted_input(write, input)

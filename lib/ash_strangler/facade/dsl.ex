@@ -15,6 +15,8 @@ defmodule AshStrangler.Facade.Dsl do
         hide :internal_notes, because: "Not part of this vocabulary."
         defer :legacy_ref
         write :finish, via: :complete, sets: [state: :finished]
+        write :drop, via: :cancel, sets: [state: :dropped]
+        route :set_state, attribute: :state, writes: [:finish, :drop], because: "..."
       end
 
   The mapping entities are the strangler's own (`AshStrangler.Dsl.mapping_entities/0`),
@@ -22,7 +24,7 @@ defmodule AshStrangler.Facade.Dsl do
   """
 
   alias AshStrangler.Dsl.Combinators
-  alias AshStrangler.Facade.{Defer, Hide, WriteSpec}
+  alias AshStrangler.Facade.{Defer, Hide, RouteSpec, WriteSpec}
 
   # Every mapping entity that takes an expression imports `Ash.Expr`, which is
   # how the strangler's own entities accept `expr(...)`; `Combinators` adds
@@ -102,6 +104,45 @@ defmodule AshStrangler.Facade.Dsl do
     ]
   }
 
+  @route %Spark.Dsl.Entity{
+    name: :route,
+    describe: """
+    One write over a facade attribute's value: a generic action that takes the
+    value and runs the `write` whose `sets:` gives the attribute that value.
+    `writes:` names those writes; each must set `attribute:` by value, each to
+    a different value. A value no named write sets is refused before any source
+    action runs, naming the attribute, the value and the `because:` text, which
+    is required: a value the vocabulary has but cannot write is a decision, and
+    the refusal says why. The action also takes every argument the named writes
+    accept; one the chosen write does not accept is refused, never dropped.
+    """,
+    examples: [
+      ~S|route :set_state, attribute: :state, writes: [:finish, :drop], because: "A task is reopened by its owner, not here."|
+    ],
+    target: RouteSpec,
+    args: [:name],
+    schema: [
+      name: [type: :atom, required: true, doc: "The name of the facade's generic action."],
+      attribute: [
+        type: :atom,
+        required: true,
+        doc: "The facade attribute whose value picks the write."
+      ],
+      writes: [
+        type: {:list, :atom},
+        default: [],
+        doc:
+          "The facade's `write`s, each setting `attribute:` to one value. With none, every " <>
+            "value is refused with `because:`: the attribute is not written through this facade."
+      ],
+      because: [
+        type: :string,
+        required: true,
+        doc: "Why a value none of `writes:` sets cannot be written through this facade."
+      ]
+    ]
+  }
+
   @facade %Spark.Dsl.Section{
     name: :facade,
     describe: """
@@ -111,7 +152,7 @@ defmodule AshStrangler.Facade.Dsl do
     runs one named source action as the caller. Every fact keeps one record,
     on the source.
     """,
-    entities: AshStrangler.Dsl.mapping_entities() ++ [@hide, @defer, @write],
+    entities: AshStrangler.Dsl.mapping_entities() ++ [@hide, @defer, @write, @route],
     imports: @expr_imports,
     # `source` is a module: Spark must expand the alias in the section option.
     modules: [:source],

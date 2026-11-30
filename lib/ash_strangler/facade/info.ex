@@ -18,6 +18,7 @@ defmodule AshStrangler.Facade.Info do
     Facade.Defer,
     Facade.Hide,
     Facade.Hop,
+    Facade.RouteSpec,
     Facade.WriteSpec,
     Lens,
     Lineage,
@@ -67,6 +68,10 @@ defmodule AshStrangler.Facade.Info do
   @doc "Every `write`, in declaration order."
   @spec writes(module() | Spark.Dsl.t()) :: [WriteSpec.t()]
   def writes(resource_or_dsl), do: entities(resource_or_dsl, WriteSpec)
+
+  @doc "Every `route`, in declaration order."
+  @spec routes(module() | Spark.Dsl.t()) :: [RouteSpec.t()]
+  def routes(resource_or_dsl), do: entities(resource_or_dsl, RouteSpec)
 
   @doc "Every `hide`, in declaration order."
   @spec hidden(module() | Spark.Dsl.t()) :: [Hide.t()]
@@ -168,6 +173,16 @@ defmodule AshStrangler.Facade.Info do
         {write.name, write.via, Enum.sort(write.sets), Enum.sort(write.accepts)}
       end)
 
+    # Appended only when declared, so a facade without a route keeps the
+    # version it had before routes existed.
+    routes =
+      resource_or_dsl
+      |> routes()
+      |> Enum.sort_by(& &1.name)
+      |> Enum.map(fn route ->
+        {:route, route.name, route.attribute, Enum.sort(route.writes), route.because}
+      end)
+
     canonical =
       {
         source(resource_or_dsl),
@@ -175,7 +190,7 @@ defmodule AshStrangler.Facade.Info do
         entries(resource_or_dsl)
         |> Enum.sort_by(&mapping_sort_key/1)
         |> Enum.map(&MappingVersion.canonical_entity/1),
-        writes
+        writes ++ routes
       }
 
     MappingVersion.hash_term(canonical)

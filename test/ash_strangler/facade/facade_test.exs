@@ -71,6 +71,20 @@ defmodule AshStrangler.FacadeTest do
     )
   end
 
+  defp set_state(id, args, ctx) do
+    Ash.ActionInput.for_action(WorkItem, :set_state, Map.put(args, :id, id),
+      actor: ctx.actor,
+      tenant: ctx.org,
+      authorize?: true
+    )
+    |> Ash.run_action()
+  end
+
+  defp source_task(id) do
+    [source] = Task |> Ash.Query.filter(expr(id == ^id)) |> read!(authorize?: false)
+    source
+  end
+
   defp read!(resource, opts) do
     {:ok, rows} = Ash.read(resource, opts)
     rows
@@ -870,6 +884,78 @@ defmodule AshStrangler.FacadeTest do
         |> Enum.map(& &1.label)
 
       assert Enum.sort(labels) == ["First", "Second"]
+    end
+  end
+
+  describe "a route picks one write by the value asked for" do
+    test "a value no write sets is refused, naming the attribute, the value and the reason",
+         %{open: open} = ctx do
+      assert {:error, %{errors: [error]}} = set_state(open.id, %{state: :new}, ctx)
+
+      assert %Ash.Error.Changes.InvalidAttribute{field: :state, value: :new} = error
+      message = Exception.message(error)
+      assert message =~ ":state cannot be set to :new"
+      assert message =~ "A task is reopened by its owner, not through this vocabulary."
+      assert message =~ ":finished, :cancelled"
+
+      refute_received {:source_action, :complete}
+      assert source_task(open.id).status == :open
+    end
+
+    test "the refusal comes before the row is read: a row the caller cannot read is refused the same way",
+         %{open: open, other_org: other_org} = ctx do
+      assert {:error, %{errors: [%Ash.Error.Changes.InvalidAttribute{field: :state}]}} =
+               set_state(open.id, %{state: :new}, %{ctx | actor: %{org_id: other_org}})
+
+      assert source_task(open.id).status == :open
+    end
+
+    test "a routed value runs its write's source action once", %{open: open} = ctx do
+      assert {:ok, record} = set_state(open.id, %{state: :finished}, ctx)
+
+      assert record.state == :finished
+      assert_received {:source_action, :complete}
+      refute_received {:source_action, :complete}
+      assert source_task(open.id).status == :done
+    end
+
+    test "the picked write takes the arguments it accepts", %{open: open} = ctx do
+      assert {:ok, record} = set_state(open.id, %{state: :cancelled, effort_minutes: 5}, ctx)
+
+      assert record.state == :cancelled
+      assert record.effort_minutes == 5
+      assert %{status: :cancelled, estimate_minutes: 5} = source_task(open.id)
+    end
+
+    test "an argument the picked write does not accept is refused, never dropped",
+         %{open: open} = ctx do
+      assert {:error, %{errors: [error]}} =
+               set_state(open.id, %{state: :finished, effort_minutes: 5}, ctx)
+
+      assert %Ash.Error.Changes.InvalidAttribute{field: :effort_minutes} = error
+      assert Exception.message(error) =~ "not written when :state is :finished"
+
+      refute_received {:source_action, :complete}
+      assert %{status: :open, estimate_minutes: 30} = source_task(open.id)
+    end
+
+    test "a route with no writes refuses every value, with its reason", %{open: open} = ctx do
+      assert {:error, %{errors: [error]}} =
+               Ash.ActionInput.for_action(WorkItem, :rename, %{id: open.id, title: "x"},
+                 actor: ctx.actor,
+                 tenant: ctx.org,
+                 authorize?: true
+               )
+               |> Ash.run_action()
+
+      assert %Ash.Error.Changes.InvalidAttribute{field: :title, value: "x"} = error
+      assert Exception.message(error) =~ "this vocabulary never renames it. No value can be set"
+      assert source_task(open.id).name == "First"
+    end
+
+    test "the source's own guard still decides a routed write", %{done: done} = ctx do
+      assert {:error, %{errors: [error | _]}} = set_state(done.id, %{state: :finished}, ctx)
+      assert Exception.message(error) =~ "only an open task can be completed"
     end
   end
 

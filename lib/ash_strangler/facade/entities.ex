@@ -59,3 +59,28 @@ defmodule AshStrangler.Facade.WriteSpec do
 
   @type t :: %__MODULE__{}
 end
+
+defmodule AshStrangler.Facade.RouteSpec do
+  @moduledoc """
+  One write that takes the value of one facade attribute and runs the `write`
+  that sets it to that value.
+
+      write :finish, via: :complete, sets: [state: :finished], accepts: [:note]
+      write :drop, via: :cancel, sets: [state: :dropped], accepts: [:reason]
+
+      route :set_state,
+        attribute: :state,
+        writes: [:finish, :drop],
+        because: "A task is reopened by its owner, not through this vocabulary."
+
+  `set_state(state: :finished)` runs `finish`; `set_state(state: :new)` is
+  refused before any source action runs, naming `:state`, `:new` and the
+  `because:` text. A route adds no source action of its own: each value it
+  reaches is a `write`, checked against its source action like any other. A
+  route with no `writes:` refuses every value: the attribute has no write
+  through the facade, and the refusal says why rather than "no such action".
+  """
+  defstruct [:name, :attribute, :because, :__spark_metadata__, writes: []]
+
+  @type t :: %__MODULE__{}
+end

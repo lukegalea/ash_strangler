@@ -134,6 +134,36 @@ argument the action copies into that column with
 `set_attribute(column, arg(name))`, in which case the value is passed as that
 argument.
 
+## A route: one write over a value
+
+A `route` is a generic action that takes the value of one facade attribute and
+runs the `write` whose `sets:` gives the attribute that value:
+
+```elixir
+write :finish, via: :complete, sets: [state: :finished], accepts: [:note]
+write :drop, via: :cancel, sets: [state: :dropped], accepts: [:reason]
+
+route :set_state,
+  attribute: :state,
+  writes: [:finish, :drop],
+  because: "A task is reopened by its owner, not through this vocabulary."
+```
+
+`set_state(id, state: :finished, note: "...")` runs `finish`, and so the
+source's `:complete`. A value none of the named writes sets (`state: :new`) is
+refused before the row is read and before any source action runs: an
+`Ash.Error.Changes.InvalidAttribute` on the attribute, carrying the value,
+whose message names both, quotes `because:` and lists the values the route
+can set. The route takes every argument its writes accept; one the chosen
+write does not accept is refused, not dropped. A route adds no source action:
+each value it reaches is a `write`, checked like any other, so one call is
+still one source action.
+
+A route with no `writes:` refuses every value with its `because:`. Declare one
+for an attribute a caller will try to set but that the vocabulary gives no
+write, so the refusal says why (for example, that the source changes it only
+through a governed action) instead of reporting a missing action.
+
 ## What the compiler refuses
 
 The verifiers under `AshStrangler.Facade.Verifiers`:
@@ -152,6 +182,8 @@ The verifiers under `AshStrangler.Facade.Verifiers`:
   sets only what its source action really sets, and accepts only columns the
   action accepts. The facade's primary key is one attribute, because the
   action takes it as one `id` argument;
+- each `route` names writes of the facade, each setting the routed attribute
+  by value and no two to the same value, and gives its `because:`;
 - the **estate** places every attribute of the source: exposed by a lens,
   `hide ... because:`, or `defer`. An unplaced attribute fails with its name;
   a `hide`/`defer` naming nothing, or a `hide` of an attribute a lens reads,
