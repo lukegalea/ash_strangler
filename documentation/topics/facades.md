@@ -159,6 +159,11 @@ write does not accept is refused, not dropped. A route adds no source action:
 each value it reaches is a `write`, checked like any other, so one call is
 still one source action.
 
+A route with no `writes:` refuses every value with its `because:`. Declare one
+for an attribute a caller will try to set but that the vocabulary gives no
+write, so the refusal says why (for example, that the source changes it only
+through a governed action) instead of reporting a missing action.
+
 ## What the compiler refuses
 
 The verifiers under `AshStrangler.Facade.Verifiers`:

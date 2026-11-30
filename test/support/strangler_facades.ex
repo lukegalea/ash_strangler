@@ -210,6 +210,11 @@ defmodule AshStrangler.Test.Facades.WorkItem do
       writes: [:finish, :drop],
       because: "A task is reopened by its owner, not through this vocabulary."
     )
+
+    route(:rename,
+      attribute: :title,
+      because: "A task's name is its owner's; this vocabulary never renames it."
+    )
   end
 end
 

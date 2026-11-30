@@ -135,11 +135,7 @@ defmodule AshStrangler.Facade.Verifiers.VerifyWrites do
             |> Enum.group_by(&Keyword.fetch!(&1.sets, route.attribute)) do
         "`route #{inspect(route.name)}` names #{Enum.map_join(same, " and ", &inspect(&1.name))}, " <>
           "which all set #{inspect(route.attribute)} to #{inspect(value)}. One value picks one write."
-      end,
-      if(route.writes == [],
-        do: ["`route #{inspect(route.name)}` names no writes. Name the writes it picks from."],
-        else: []
-      )
+      end
     ])
   end
 

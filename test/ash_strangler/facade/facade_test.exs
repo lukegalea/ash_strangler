@@ -939,6 +939,20 @@ defmodule AshStrangler.FacadeTest do
       assert %{status: :open, estimate_minutes: 30} = source_task(open.id)
     end
 
+    test "a route with no writes refuses every value, with its reason", %{open: open} = ctx do
+      assert {:error, %{errors: [error]}} =
+               Ash.ActionInput.for_action(WorkItem, :rename, %{id: open.id, title: "x"},
+                 actor: ctx.actor,
+                 tenant: ctx.org,
+                 authorize?: true
+               )
+               |> Ash.run_action()
+
+      assert %Ash.Error.Changes.InvalidAttribute{field: :title, value: "x"} = error
+      assert Exception.message(error) =~ "this vocabulary never renames it. No value can be set"
+      assert source_task(open.id).name == "First"
+    end
+
     test "the source's own guard still decides a routed write", %{done: done} = ctx do
       assert {:error, %{errors: [error | _]}} = set_state(done.id, %{state: :finished}, ctx)
       assert Exception.message(error) =~ "only an open task can be completed"

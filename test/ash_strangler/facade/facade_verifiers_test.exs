@@ -468,6 +468,11 @@ defmodule AshStrangler.Facade.VerifiersTest do
       assert :ok = verify_compiles(body)
     end
 
+    test "a route with no writes compiles: it refuses every value" do
+      body = route_body(~S|route :set_state, attribute: :state, because: "No."|)
+      assert :ok = verify_compiles(body)
+    end
+
     test "a route without `because:` does not compile" do
       assert_raise Spark.Error.DslError, ~r/because/, fn ->
         define(

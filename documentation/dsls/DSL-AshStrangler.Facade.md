@@ -741,8 +741,8 @@ route :set_state, attribute: :state, writes: [:finish, :drop], because: "A task 
 | Name | Type | Default | Docs |
 |------|------|---------|------|
 | [`attribute`](#facade-route-attribute){: #facade-route-attribute .spark-required} | `atom` |  | The facade attribute whose value picks the write. |
-| [`writes`](#facade-route-writes){: #facade-route-writes .spark-required} | `list(atom)` |  | The facade's `write`s, each setting `attribute:` to one value. |
 | [`because`](#facade-route-because){: #facade-route-because .spark-required} | `String.t` |  | Why a value none of `writes:` sets cannot be written through this facade. |
+| [`writes`](#facade-route-writes){: #facade-route-writes } | `list(atom)` | `[]` | The facade's `write`s, each setting `attribute:` to one value. With none, every value is refused with `because:`: the attribute is not written through this facade. |
 
 
 

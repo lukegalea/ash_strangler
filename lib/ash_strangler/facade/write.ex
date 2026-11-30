@@ -120,21 +120,25 @@ defmodule AshStrangler.Facade.Write do
 
     case Enum.find(writes, &(Keyword.fetch(&1.sets, route.attribute) == {:ok, value})) do
       nil ->
-        reachable =
-          Enum.map_join(writes, ", ", &inspect(Keyword.fetch!(&1.sets, route.attribute)))
-
         {:error,
          InvalidAttribute.exception(
            field: route.attribute,
            value: value,
            message:
              "#{inspect(route.attribute)} cannot be set to #{inspect(value)} through this " <>
-               "facade: #{route.because} It can be set to #{reachable}."
+               "facade: #{route.because} #{reachable(route, writes)}"
          )}
 
       write ->
         unaccepted(route, write, input)
     end
+  end
+
+  defp reachable(_route, []), do: "No value can be set through it."
+
+  defp reachable(route, writes) do
+    "It can be set to " <>
+      Enum.map_join(writes, ", ", &inspect(Keyword.fetch!(&1.sets, route.attribute))) <> "."
   end
 
   # An argument the chosen write does not accept is refused, never dropped: the

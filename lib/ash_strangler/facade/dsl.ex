@@ -130,8 +130,10 @@ defmodule AshStrangler.Facade.Dsl do
       ],
       writes: [
         type: {:list, :atom},
-        required: true,
-        doc: "The facade's `write`s, each setting `attribute:` to one value."
+        default: [],
+        doc:
+          "The facade's `write`s, each setting `attribute:` to one value. With none, every " <>
+            "value is refused with `because:`: the attribute is not written through this facade."
       ],
       because: [
         type: :string,
