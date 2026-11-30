@@ -440,11 +440,25 @@ defmodule AshStrangler.UnionVerifierTest do
 
       assert rejection(valid(north: derive.("visited_on", "[:patient], ", ""))) =~
                "sets :clinic_id from :visited_on, which the insert does not write"
+    end
 
-      assert :ok =
-               VerifyUnion.verify(
-                 probe(valid(north: derive.("notes", "", ", read_back: [:notes]"))).spark_dsl_config()
-               )
+    test "a set derivation over a column the insert writes, stores in the extension table or reads back is accepted" do
+      derive =
+        &inside(
+          &1,
+          ~s|insert_through #{&3}because: "why", set: [clinic_id: expr(fragment("(SELECT 7 WHERE ? IS NOT NULL)", #{&2}))]#{&4}|
+        )
+
+      extension =
+        String.replace(@north, ~S|unmapped [:notes], because: "none"|, "extension [:notes]")
+
+      for north <- [
+            derive.(@north, "patient", "", ""),
+            derive.(extension, "notes", "", ""),
+            derive.(@north, "visited_on", "[:patient], ", ", read_back: [:visited_on]")
+          ] do
+        assert :ok = VerifyUnion.verify(probe(valid(north: north)).spark_dsl_config())
+      end
     end
 
     test "a read-back column the union does not declare, the key, an extension column, or one the insert writes" do
@@ -464,6 +478,19 @@ defmodule AshStrangler.UnionVerifierTest do
 
       assert rejection(valid(north: read_back.(extension, [:notes]))) =~
                "reads back :notes, which is stored in the extension table"
+    end
+
+    test "a read-back column the branch leaves unmapped or gives a constant" do
+      read_back = &inside(&1, ~s|insert_through because: "why", read_back: [:notes]|)
+
+      assert rejection(valid(north: read_back.(@north))) =~
+               "reads back :notes, which the branch reads as NULL: the new row could never read back the value supplied"
+
+      constant =
+        String.replace(@north, ~S|unmapped [:notes], because: "none"|, ~S|constant :notes, "x"|)
+
+      assert rejection(valid(north: read_back.(constant))) =~
+               "reads back :notes, which the branch reads as a constant: the new row reads it the same whatever the insert writes"
     end
 
     test "a read-back column that a narrowed write list leaves out is accepted" do
