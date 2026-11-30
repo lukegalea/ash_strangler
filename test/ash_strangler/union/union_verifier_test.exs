@@ -493,6 +493,33 @@ defmodule AshStrangler.UnionVerifierTest do
                "reads back :notes, which the branch reads as a constant: the new row reads it the same whatever the insert writes"
     end
 
+    test "a read-back column read from a legacy column that forms the row's key, or that a set: constant fills" do
+      keyed =
+        valid(
+          columns: @columns <> "column :legacy_no, :integer",
+          north:
+            inside(
+              @north,
+              ~s|map :legacy_no, from: :id\ninsert_through because: "why", read_back: [:legacy_no]|
+            ),
+          south: inside(@south, ~S|unmapped [:legacy_no], because: "none"|)
+        )
+
+      assert rejection(keyed) =~
+               "reads back :legacy_no, which the branch reads from a legacy column that forms the row's key: " <>
+                 "the legacy table allocates the key itself"
+
+      set =
+        inside(
+          @north,
+          ~S|insert_through [:patient], because: "why", set: [seen_on: ~D[2020-01-01]], read_back: [:visited_on]|
+        )
+
+      assert rejection(valid(north: set)) =~
+               "reads back :visited_on, which `set:` gives a constant on every insert: " <>
+                 "the new row reads it the same whatever the insert writes"
+    end
+
     test "a read-back column that a narrowed write list leaves out is accepted" do
       assert :ok =
                VerifyUnion.verify(
