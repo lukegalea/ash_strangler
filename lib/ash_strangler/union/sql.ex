@@ -998,11 +998,12 @@ defmodule AshStrangler.Union.Sql do
   # What an insert writes to a legacy column the collapse touches: the clause's `set:` value, or,
   # where the clause holds the column (an extension state holds them all) or no value is
   # supplied, the insert's `set:` constant (`constant`, from `Keyword.fetch/2`), else the
-  # fallback's, as for a new shared row: a row being created has no legacy value to keep.
+  # fallback's, as for a new shared row: a row being created has no legacy value to keep. Every
+  # arm is cast to the legacy column's type, so the CASE never resolves to `text`.
   defp collapse_insert_sql(b, %Collapse{attribute: attribute} = collapse, column, constant) do
     held =
       case constant do
-        {:ok, value} -> Printer.literal(value)
+        {:ok, value} -> set_value_sql(b, column, value)
         :error -> set_value_sql(b, column, Info.collapse_fallback(collapse, column))
       end
 

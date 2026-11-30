@@ -286,8 +286,69 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
         uniq: true,
         do: problem
       ),
+      Enum.map(collapses, &repeated_values/1),
+      unfilled_on_insert(branch, collapses),
       states_held
     ])
+  end
+
+  # A write takes the first clause of a value, so a later clause for it never takes effect. The
+  # one repeat that does is an extension state followed by a legacy-encoded clause, which reads
+  # the legacy rows no write has put in the extension state.
+  defp repeated_values(%Collapse{attribute: a, states: states}) do
+    states
+    |> Enum.group_by(& &1.value)
+    |> Enum.flat_map(fn
+      {_value, [_]} ->
+        []
+
+      {_value, [%{representation: {:extension, _}}, %{representation: nil, derived: false}]} ->
+        []
+
+      {value, [first | later]} ->
+        [
+          "collapse #{inspect(a)} declares #{inspect(value)} as " <>
+            Enum.map_join([first | later], ", then ", &clause_kind/1) <>
+            ": a write takes the first, so the " <>
+            Enum.map_join(later, " and the ", &clause_kind/1) <>
+            if(match?([_], later),
+              do: " clause never takes effect",
+              else: " clauses never take effect"
+            ) <>
+            ". A value is declared twice only as an extension state followed by a legacy-encoded clause"
+        ]
+    end)
+  end
+
+  defp clause_kind(%{derived: true}), do: "`derived:`"
+  defp clause_kind(%{representation: {:extension, _}}), do: "`{:extension, _}`"
+  defp clause_kind(%{representation: {:refuse, _}}), do: "`{:refuse, _}`"
+  defp clause_kind(%{representation: {:lossy, _, _}}), do: "`{:lossy, _}`"
+  defp clause_kind(_state), do: "a legacy-encoded clause"
+
+  # An insert through the branch writes every legacy column a collapse it writes touches; where
+  # the written state holds one, the value is `insert_through`'s constant, else the `:otherwise`
+  # clause's. With neither, the column would be written NULL over its own default.
+  defp unfilled_on_insert(branch, collapses) do
+    case Info.insert_through(branch) do
+      nil ->
+        []
+
+      it ->
+        skipped = Info.not_written_back(branch)
+
+        for %Collapse{attribute: a, states: states} = collapse <- collapses,
+            a not in skipped,
+            it.columns == [] or a in it.columns,
+            fallback <- [Enum.find(states, &(&1.when == :otherwise))],
+            column <- Info.collapse_columns(collapse),
+            not Keyword.has_key?(it.set, column),
+            not Keyword.has_key?((fallback && fallback.set) || [], column),
+            do:
+              "collapse #{inspect(a)}: an insert through the branch writes #{inspect(column)}, and neither " <>
+                "`insert_through`'s `set:` nor the `:otherwise` state's `set:` gives it a value: " <>
+                "name it in one of them (`#{column}: nil` for NULL)"
+    end
   end
 
   defp kind_problem(_at, %JsonKey{kind: nil}), do: nil
@@ -604,7 +665,9 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
       for {column, collapse} <- collapse_writers,
           problem <-
             for(
-              %MapEntry{attribute: a, from: ^column} <- plain,
+              %MapEntry{attribute: a} <- mappings,
+              a not in not_written,
+              mapping_source(branch, a) == column,
               do:
                 "collapse #{inspect(collapse)} writes #{inspect(column)}, which column #{inspect(a)} is also mapped from"
             ) ++

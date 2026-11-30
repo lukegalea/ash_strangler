@@ -643,7 +643,9 @@ defmodule AshStrangler.UnionVerifierTest do
                  "collapse :stage declares #{value} as #{kinds}"
       end
 
-      pair = twice.(reviewing, "state :reviewing, when: expr(verified == true), set: [verified: true]")
+      pair =
+        twice.(reviewing, "state :reviewing, when: expr(verified == true), set: [verified: true]")
+
       assert :ok = VerifyUnion.verify(probe(pair).spark_dsl_config())
     end
   end
