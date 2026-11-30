@@ -309,8 +309,10 @@ with an integer value in range (`12.5`, `1e10` and `"12"` read NULL, never cast)
 JSON string; `kind:` reads the integer as that one-part packed key. With `list?: true` the
 key holds an array, read in order: an element of another JSON type is dropped, a number the
 guard refuses is a NULL element, and anything but an array is the empty array. A
-`:dual_write` branch writes the key back: an insert through the branch puts the supplied keys
-in the new row's jsonb column, and an update sets only the keys whose column changed.
+`:dual_write` branch writes the key back: an insert through the branch merges the supplied
+keys into the jsonb column's legacy default, and an update sets only the keys whose column
+changed. A default or a stored value that is not a JSON object, and a generated jsonb column
+on insert, are refused.
 
 
 

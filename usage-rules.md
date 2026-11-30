@@ -524,8 +524,8 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
   guards. On a `:dual_write` branch an insert through the branch merges the supplied keys into the
   jsonb column's default, and an update rewrites only the keys whose column changed, keeping every
   other key. A packed value that is not a key of its kind fails `not a key of this kind`; a NULL
-  list element, a stored value or a default that is not a JSON object, and a stored list the
-  column does not read whole are refused (`BranchWriteRefused`).
+  list element, a stored value or a default that is not a JSON object, a generated jsonb column
+  on insert, and a stored list the column does not read whole are refused (`BranchWriteRefused`).
 - A column read from legacy flags that a host's state machine moves is a `collapse :col do state ...
   end` on the branch, the same decision table as a `strangler.source`, never a `map` expression
   that cannot be written. `{:extension, column}` states (beside the branch's `extension` block) hold

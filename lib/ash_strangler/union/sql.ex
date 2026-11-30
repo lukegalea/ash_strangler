@@ -752,7 +752,8 @@ defmodule AshStrangler.Union.Sql do
   # evaluated here, with the supplied keys merged in. So the legacy row is written in one
   # statement, and a packed key that does not decode fails before it. A default that is neither
   # NULL nor a JSON object refuses a supplied key, never replaced; with none supplied the column
-  # takes its default as it is.
+  # takes its default as it is. A generated column refuses every insert: the INSERT names it, and
+  # its generation expression is not a default.
   defp json_values_on_insert(b, json) do
     relation = Printer.literal(Twin.sql_relation(b.twin))
 
@@ -760,10 +761,12 @@ defmodule AshStrangler.Union.Sql do
       var = json_var(b, from)
       supplied = Enum.map_join(keys, " OR ", &"NEW.#{q(&1.attribute)} IS NOT NULL")
 
-      default =
-        "SELECT 'SELECT CAST((' || pg_get_expr(d.adbin, d.adrelid) || ') AS jsonb)' " <>
-          "FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum " <>
-          "WHERE d.adrelid = #{relation}::regclass AND a.attname = #{Printer.literal(Twin.column!(b.twin, from))}"
+      lookup =
+        "    SELECT a.attgenerated <> '', 'SELECT CAST((' || pg_get_expr(d.adbin, d.adrelid) || ') AS jsonb)'\n" <>
+          "      FROM pg_attribute a LEFT JOIN pg_attrdef d\n" <>
+          "        ON d.adrelid = a.attrelid AND d.adnum = a.attnum AND a.attgenerated = ''\n" <>
+          "      WHERE a.attrelid = #{relation}::regclass AND a.attname = #{Printer.literal(Twin.column!(b.twin, from))}\n" <>
+          "      INTO #{var}_generated, #{var}_default;\n"
 
       refusals =
         Enum.map_join(keys, "", fn key ->
@@ -777,7 +780,15 @@ defmodule AshStrangler.Union.Sql do
 
       object = "CASE WHEN jsonb_typeof(#{var}) = 'object' THEN #{var} ELSE '{}'::jsonb END"
 
-      "    EXECUTE coalesce((#{default}), 'SELECT NULL::jsonb') INTO #{var};\n" <>
+      lookup <>
+        "    IF #{var}_generated THEN\n      " <>
+        refusal(
+          b,
+          :insert,
+          "the legacy column #{from} is generated, so no key can be written into it"
+        ) <>
+        "\n    END IF;\n" <>
+        "    EXECUTE coalesce(#{var}_default, 'SELECT NULL::jsonb') INTO #{var};\n" <>
         "    IF #{supplied} THEN\n" <>
         "      IF jsonb_typeof(#{var}) NOT IN ('object', 'null') THEN\n" <>
         refusals <>
@@ -825,7 +836,7 @@ defmodule AshStrangler.Union.Sql do
 
   # The plpgsql variables an insert route reads the allocated key columns into,
   # one per column the branch's key derives from, typed as the twin types them,
-  # and one per jsonb column its json keys write.
+  # and per jsonb column its json keys write, its value and its catalog lookup.
   defp declare_key_vars(b) do
     [branch_key] = b.keys
 
@@ -841,7 +852,10 @@ defmodule AshStrangler.Union.Sql do
       |> Info.json_keys()
       |> Enum.map(& &1.from)
       |> Enum.uniq()
-      |> Enum.map_join("", &"  #{json_var(b, &1)} jsonb;\n")
+      |> Enum.map_join("", fn from ->
+        var = json_var(b, from)
+        "  #{var} jsonb;\n  #{var}_generated boolean;\n  #{var}_default text;\n"
+      end)
 
     keys <> json
   end

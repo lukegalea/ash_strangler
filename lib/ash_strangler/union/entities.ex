@@ -105,8 +105,9 @@ defmodule AshStrangler.Union.JsonKey do
   A column kept as one key of a jsonb column of the branch's twin: a value (`type: :integer` or
   `:text`), the legacy integer of a one-part packed key (`kind:`), or, with `list?: true`, an
   array of them. A `:dual_write` branch writes it back into the jsonb column: an insert through
-  the branch puts the supplied keys in the new row, and an update sets only the keys whose column
-  changed.
+  the branch merges the supplied keys into the column's legacy default, and an update sets only
+  the keys whose column changed. A default or a stored value that is not a JSON object, and a
+  generated jsonb column on insert, are refused.
   """
   defstruct [:attribute, :from, :key, :kind, :__spark_metadata__, type: :integer, list?: false]
   @type t :: %__MODULE__{}
