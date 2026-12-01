@@ -174,6 +174,90 @@ defmodule AshStrangler.Union.Dsl do
     schema: [attributes: [type: {:list, :atom}, required: true]]
   }
 
+  # The strangler's own `collapse` and its `state` clauses, the same entity a facade takes
+  # (`AshStrangler.Dsl.mapping_entities/0`): one decision table, printed by the union's SQL.
+  # An `{:extension, :column}` state keeps its value in the extension table, read before any
+  # legacy guard; at `:dual_write` a write of the column carries each clause's `set:`. Narrowed
+  # to what a branch acts on, with its own text, so the cheat sheet says what a union does: no
+  # `read_only?`, `because:` or `hit_policy` (clauses are tried in order), no obligations or
+  # diagram, a refusal raises `BranchWriteRefused`, and a `set:` takes no `touch()`.
+  @shared_collapse Enum.find(AshStrangler.Dsl.mapping_entities(), &(&1.name == :collapse))
+  @shared_state hd(Keyword.fetch!(@shared_collapse.entities, :states))
+
+  @state %{
+    @shared_state
+    | describe: """
+      One clause of a branch's `collapse`: a guard over the twin's columns, and what a write of
+      its value stores.
+      """,
+      examples: [~S|state :live, when: expr(processed == true), set: [verified: true]|],
+      schema:
+        @shared_state.schema
+        |> Keyword.update!(
+          :when,
+          &Keyword.put(&1, :doc, """
+          The guard, as an expression over the twin's columns, or `:otherwise` for the fallback
+          clause, which comes last. Required unless `representation:` says otherwise.
+          """)
+        )
+        |> Keyword.update!(
+          :representation,
+          &Keyword.put(&1, :doc, """
+          The answer for a state the legacy table cannot hold. One of:
+
+            * `{:extension, :column}`: the value lives in `column` of the union's extension
+              table, added implicitly and typed as the collapsed column. It is read before any
+              legacy guard; a write stores it there and holds the legacy columns. No `when:` and
+              no `set:`.
+
+            * `{:refuse, reason: "..."}`: a write of the state raises `BranchWriteRefused` with
+              the reason. Never read; no `when:` and no `set:`.
+
+            * `{:lossy, to: :state, loss: "..."}`: a write of the state applies the `set:` of the
+              `to:` state's clause that has one. Never read; no `when:`.
+          """)
+        )
+        |> Keyword.update!(
+          :set,
+          &Keyword.put(&1, :doc, """
+          What a write of this state stores in the legacy columns. A column it leaves out is
+          held: an update keeps the stored value, and an insert takes the branch's
+          `insert_through` constant, else the `:otherwise` clause's value. Values are literals,
+          `nil` or `expr(...)`; a union branch does not take `touch()`.
+          """)
+        )
+  }
+
+  @collapse %{
+    @shared_collapse
+    | describe: """
+      A column read from the twin's columns through a decision table, and written back through
+      it at `:dual_write`: the `state` clauses of a `strangler.source` collapse.
+
+      The view reads each `{:extension, column}` state first, from the extension table (the
+      branch needs an `extension` block), then the `when:` guards in declared order, then
+      `:otherwise`. A write of the column, through an insert naming the branch or an update
+      that changes it, stores an extension state in the extension table and holds the legacy
+      columns; a legacy-encoded state writes its `set:` and clears the extension state. A
+      refused, `derived:` or unanswered value, and an update to NULL, raise
+      `BranchWriteRefused`. An insert that leaves the column out writes the `insert_through`
+      constants, else the `:otherwise` clause's `set:`.
+      """,
+      examples: [
+        """
+        collapse :stage do
+          state :drafting, representation: {:extension, :stage_state}
+          state :closed, representation: {:refuse, reason: "north closes its own rows"}
+          state :archived, when: expr(not is_nil(archived)), derived: true
+          state :live, when: expr(processed == true), set: [verified: true]
+          state :drafting, when: :otherwise, set: [processed: false]
+        end
+        """
+      ],
+      entities: [states: [@state]],
+      schema: Keyword.drop(@shared_collapse.schema, [:hit_policy, :read_only?, :because])
+  }
+
   @refuse_delete %Spark.Dsl.Entity{
     name: :refuse_delete,
     describe: """
@@ -192,9 +276,10 @@ defmodule AshStrangler.Union.Dsl do
     legacy table. The legacy table allocates its own key, so the trigger inserts the legacy row,
     then returns the view row of that key, and `RETURNING` carries the key and every default.
     The insert writes the branch's plain `map` columns (the columns a `:dual_write` update
-    writes, minus the ones read from a legacy column that forms the key), upserts `extension`
-    columns into the extension table, and refuses a supplied value for a column it cannot write
-    (an expression, a constant, an unmapped column, a `not_written_back` column, the key).
+    writes, minus the ones read from a legacy column that forms the key) and its `collapse`
+    columns, upserts `extension` columns into the extension table, and refuses a supplied value
+    for a column it cannot write (an expression, a constant, an unmapped column, a
+    `not_written_back` column, the key).
     Without it, an insert naming the branch is refused and inserts land in the owned branch.
     """,
     examples: [
@@ -231,8 +316,9 @@ defmodule AshStrangler.Union.Dsl do
     A legacy branch: rows that live in a twin's relation. Its `phase` is its
     own. In `:read_from_legacy` a write that would land on the branch is refused
     with `refused_because`. In `:dual_write` an update or delete of one of its
-    rows is carried to the legacy table (renamed columns only), and an insert
-    naming it lands in the legacy table when it declares `insert_through`.
+    rows is carried to the legacy table (renamed columns and `collapse` columns
+    only), and an insert naming it lands in the legacy table when it declares
+    `insert_through`.
     In `:read_from_new` and `:decommissioned` the branch has left the view: its
     rows now live in the owned table.
     """,
@@ -254,7 +340,7 @@ defmodule AshStrangler.Union.Dsl do
     imports: [Ash.Expr, Combinators],
     entities: [
       keys: [@key],
-      mappings: [@map, @constant, @tenant_of, @unmapped, @extension],
+      mappings: [@map, @constant, @tenant_of, @collapse, @unmapped, @extension],
       write_rules: [@not_written_back, @refuse_delete, @insert_through]
     ],
     schema: [
