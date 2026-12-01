@@ -428,4 +428,180 @@ defmodule AshStrangler.UnionVerifierTest do
                )
     end
   end
+
+  @agreements ~S"""
+    legacy :agreements do
+      twin AshStrangler.Test.Legacy.Contracts
+      phase :dual_write
+      refused_because "agreements writes"
+      key :id, strategy: :identity
+      map :title, from: :name
+    end
+  """
+
+  @stage ~S"""
+  collapse :stage do
+    state :reviewing, representation: {:extension, :stage_state}
+    state :archived, when: expr(not is_nil(archived)), derived: true
+    state :live, when: expr(processed == true), set: [verified: true]
+    state :drafting, when: :otherwise, set: [processed: false]
+  end
+  """
+
+  defp collapse_union(mappings, columns \\ "column :stage, :string\ncolumn :note, :string") do
+    Enum.join(
+      ["column :title, :string", columns, inside(@agreements, mappings), "owned :native"],
+      "\n"
+    )
+  end
+
+  describe "collapse" do
+    test "a collapse with an extension state beside the branch's extension block is accepted" do
+      union = collapse_union(@stage <> "\nextension [:note]")
+
+      assert :ok = VerifyUnion.verify(probe(union).spark_dsl_config())
+    end
+
+    test "an extension state on a branch with no extension block" do
+      assert rejection(collapse_union(@stage, "column :stage, :string")) =~
+               "collapse :stage: state :reviewing declares {:extension, _} but the branch has no `extension` block"
+    end
+
+    test "a guard or a set over a column the twin lacks" do
+      guard = String.replace(@stage, "not is_nil(archived)", "not is_nil(ghost)")
+
+      assert rejection(collapse_union(guard <> "\nextension [:note]")) =~
+               "collapse :stage reads :ghost, which AshStrangler.Test.Legacy.Contracts does not have"
+
+      set = String.replace(@stage, "set: [verified: true]", "set: [phantom: true]")
+
+      assert rejection(collapse_union(set <> "\nextension [:note]")) =~
+               "collapse :stage writes :phantom, which AshStrangler.Test.Legacy.Contracts does not have"
+    end
+
+    test "on a :dual_write branch, a set column no other mapping writes" do
+      beside = @stage <> "\nextension [:note]\nmap :checked, from: :verified"
+      columns = "column :stage, :string\ncolumn :note, :string\ncolumn :checked, :boolean"
+
+      assert rejection(collapse_union(beside, columns)) =~
+               "collapse :stage writes :verified, which column :checked is also mapped from"
+
+      read_only =
+        String.replace(
+          collapse_union(beside, columns),
+          "phase :dual_write",
+          "phase :read_from_legacy"
+        )
+
+      assert :ok = VerifyUnion.verify(probe(read_only).spark_dsl_config())
+    end
+
+    test "read_only?, because and hit_policy, which a branch does not act on, are not options of its collapse" do
+      assert :ok =
+               VerifyUnion.verify(
+                 probe(collapse_union(@stage <> "\nextension [:note]")).spark_dsl_config()
+               )
+
+      for {option, refused} <- [
+            {"read_only? true", "read_only?/1"},
+            {~s|because "north writes it"|, "because/1"},
+            {"hit_policy :unique", "hit_policy/1"}
+          ] do
+        stage = String.replace(@stage, "collapse :stage do", "collapse :stage do\n#{option}")
+
+        error =
+          assert_raise ExUnit.AssertionError, fn ->
+            probe(collapse_union(stage <> "\nextension [:note]"))
+          end
+
+        assert error.message =~ "probe did not compile"
+        assert error.message =~ "undefined function #{refused}"
+        refute error.message =~ "collapse/2"
+      end
+    end
+
+    test "a map whose expression is a bare reference to a column the collapse sets is another writer of it" do
+      beside = @stage <> "\nextension [:note]\nmap :checked, from: expr(verified)"
+      columns = "column :stage, :string\ncolumn :note, :string\ncolumn :checked, :boolean"
+
+      assert rejection(collapse_union(beside, columns)) =~
+               "collapse :stage writes :verified, which column :checked is also mapped from"
+    end
+
+    test "an insert through the branch that gives a column the collapse touches no value" do
+      no_value = ~S|insert_through because: "why", set: [processed: true]|
+
+      assert rejection(collapse_union(@stage <> "\nextension [:note]\n" <> no_value)) =~
+               "collapse :stage: an insert through the branch writes :verified, and neither " <>
+                 "`insert_through`'s `set:` nor the `:otherwise` state's `set:` gives it a value"
+
+      # A declared NULL is a value, the `:otherwise` clause's `set:` gives `processed` one, and a
+      # collapse the insert does not write needs none.
+      for accepted <- [
+            ~S|insert_through because: "why", set: [processed: true, verified: nil]|,
+            ~S|insert_through because: "why", set: [verified: false]|,
+            ~S|insert_through [:title], because: "why", set: [processed: true]|
+          ] do
+        union = collapse_union(@stage <> "\nextension [:note]\n" <> accepted)
+        assert :ok = VerifyUnion.verify(probe(union).spark_dsl_config())
+      end
+    end
+
+    test "a value declared twice is refused, except an extension state followed by a legacy-encoded clause" do
+      twice = fn after_line, clause ->
+        stage = String.replace(@stage, after_line, after_line <> "\n  " <> clause)
+        collapse_union(stage <> "\nextension [:note]")
+      end
+
+      reviewing = "state :reviewing, representation: {:extension, :stage_state}"
+      live = "state :live, when: expr(processed == true), set: [verified: true]"
+
+      for {after_line, clause, kinds} <- [
+            {reviewing, ~S|state :reviewing, representation: {:refuse, reason: "no"}|,
+             "`{:extension, _}`, then `{:refuse, _}`: a write takes the first, so the `{:refuse, _}` clause never takes effect"},
+            {reviewing, "state :reviewing, when: expr(verified == true), derived: true",
+             "`{:extension, _}`, then `derived:`: a write takes the first, so the `derived:` clause never takes effect"},
+            {reviewing, ~S|state :reviewing, representation: {:lossy, to: :live, loss: "no"}|,
+             "`{:extension, _}`, then `{:lossy, _}`: a write takes the first, so the `{:lossy, _}` clause never takes effect"},
+            {reviewing, "state :reviewing, representation: {:extension, :stage_state}",
+             "`{:extension, _}`, then `{:extension, _}`: a write takes the first, so the `{:extension, _}` clause never takes effect"},
+            {live, "state :live, representation: {:extension, :stage_state}",
+             "a legacy-encoded clause, then `{:extension, _}`: a write takes the first, so the `{:extension, _}` clause never takes effect"}
+          ] do
+        value = if after_line == live, do: ":live", else: ":reviewing"
+
+        assert rejection(twice.(after_line, clause)) =~
+                 "collapse :stage declares #{value} as #{kinds}"
+      end
+
+      pair =
+        twice.(reviewing, "state :reviewing, when: expr(verified == true), set: [verified: true]")
+
+      assert :ok = VerifyUnion.verify(probe(pair).spark_dsl_config())
+    end
+
+    test "an atom and a string of the same text are one value, as the trigger compares them" do
+      stage =
+        String.replace(
+          @stage,
+          "state :reviewing, representation: {:extension, :stage_state}",
+          ~s|state :reviewing, representation: {:extension, :stage_state}\n  state "reviewing", representation: {:refuse, reason: "no"}|
+        )
+
+      assert rejection(collapse_union(stage <> "\nextension [:note]")) =~
+               "collapse :stage declares :reviewing as `{:extension, _}`, then `{:refuse, _}`"
+    end
+
+    test "a set column that forms the row's key" do
+      stage =
+        String.replace(
+          @stage,
+          "set: [verified: true]",
+          ~s|set: [verified: true, id: "0f8e2c5a-1d3b-4c6e-9a7f-2b4d6e8f0a1c"]|
+        )
+
+      assert rejection(collapse_union(stage <> "\nextension [:note]")) =~
+               "collapse :stage: state :live sets :id, which forms the row's key: the legacy table allocates the key itself"
+    end
+  end
 end
