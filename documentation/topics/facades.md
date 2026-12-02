@@ -123,16 +123,28 @@ Three limits are facts, not oversights:
    lenses read loaded first. No second source action runs to produce the
    return value.
 
+Steps 2 to 5 run in one transaction over the source's data layer
+(`Ash.transact/3`). An error after the source update — in a load, in the
+mapping back, anywhere — rolls the update back, together with whatever the
+source action wrote in its own transaction (an audit event, say), so a failed
+write is never half-committed and a retry never writes twice. Over a data
+layer that cannot transact (ETS, say) the steps run without one, as the
+source's own actions do there. Inside a transaction the caller opened, a
+failed write rolls that transaction back, as a failed source action would.
+
 One write is one source action — counted, not assumed, by the tests. `sets:`
 values are not passed as action input: the compile-time check proves the
 source action itself sets the source attribute to that value (its own
 `set_attribute` change, or a state machine's `transition_state`, or either
 wrapped for replay by `ash_events`), so the source's guards see the row as it
-is and its own change makes the change. `accepts:` values travel through the
+is and its own change makes the change. A change with a `where:` runs on some
+calls only, so it does not count: a write that relies on one is refused,
+naming the action and the condition, because it would report success with the
+value unchanged. `accepts:` values travel through the
 lens and must reach the action as an input: in its `accept`, or as an
 argument the action copies into that column with
-`set_attribute(column, arg(name))`, in which case the value is passed as that
-argument.
+`set_attribute(column, arg(name))` (without a `where:`), in which case the
+value is passed as that argument.
 
 ## A route: one write over a value
 
@@ -177,10 +189,15 @@ The verifiers under `AshStrangler.Facade.Verifiers`:
 - `sensitive?` is **inherited, never set**: a facade attribute's `sensitive?`
   equals "any source attribute, calculation or aggregate its lens reads is
   sensitive?", and a difference in either direction is refused;
+- a facade attribute is **no more public than what its lens reads**: a
+  `public? true` attribute over a private source attribute, calculation or
+  aggregate is refused, naming both, since a public attribute is one a caller
+  may filter and sort on through the public interfaces. A private attribute
+  over a public field is allowed;
 - each write names an existing **update** action of the source, names at
   least one of `sets:`/`accepts:`, writes only through lenses with a reverse,
-  sets only what its source action really sets, and accepts only columns the
-  action accepts. The facade's primary key is one attribute, because the
+  sets only what its source action really sets (a change with a `where:` does
+  not count), and accepts only columns the action accepts. The facade's primary key is one attribute, because the
   action takes it as one `id` argument;
 - each `route` names writes of the facade, each setting the routed attribute
   by value and no two to the same value, and gives its `because:`;

@@ -302,6 +302,63 @@ defmodule AshStrangler.Facade.VerifiersTest do
     end
   end
 
+  describe "public? is no wider than the source's" do
+    test "a public attribute over a private source field is refused, naming both" do
+      body = """
+      facade do
+        source AshStrangler.Test.Facades.Credential
+
+        map :id, from: :id
+        map :title, from: :holder
+        map :notes, from: :holder_key
+        hide :number, because: "The probe does not show the number."
+      end
+      """
+
+      message = assert_rejected_by(AshStrangler.Facade.Verifiers.VerifyPublic, body)
+      assert message =~ ":notes is `public? true` but reads :holder_key"
+      assert message =~ "private on AshStrangler.Test.Facades.Credential"
+    end
+
+    test "a private attribute over a public source field compiles" do
+      body = """
+      attributes do
+        attribute :key, :string
+      end
+
+      facade do
+        source AshStrangler.Test.Facades.Credential
+
+        map :id, from: :id
+        map :title, from: :holder
+        map :key, from: :holder, read_only?: true, because: "The title writes the holder."
+        hide :number, because: "The probe does not show the number."
+      end
+      """
+
+      assert :ok = verify_compiles(body)
+    end
+
+    test "a private attribute over a private source field compiles" do
+      body = """
+      attributes do
+        attribute :key, :string
+      end
+
+      facade do
+        source AshStrangler.Test.Facades.Credential
+
+        map :id, from: :id
+        map :title, from: :holder
+        map :key, from: :holder_key
+        hide :number, because: "The probe does not show the number."
+      end
+      """
+
+      assert :ok = verify_compiles(body)
+    end
+  end
+
   describe "writes" do
     test "`via:` naming a missing source action does not compile, naming source and action" do
       body =
@@ -397,6 +454,38 @@ defmodule AshStrangler.Facade.VerifiersTest do
       message = assert_rejected_by(AshStrangler.Facade.Verifiers.VerifyWrites, body)
       assert message =~ "does not set :state to :open"
       assert message =~ "state: :closed"
+    end
+
+    test "a `sets:` value only a conditional change sets does not compile, naming the action and the condition" do
+      body = write_body("write :finish, via: :complete_if_estimated, sets: [state: :finished]")
+
+      message = assert_rejected_by(AshStrangler.Facade.Verifiers.VerifyWrites, body)
+      assert message =~ "`via: :complete_if_estimated` sets :status to :done"
+      assert message =~ "only when present(attributes: [:estimate_minutes]"
+      assert message =~ "conditional change does not count"
+    end
+
+    test "an `accepts:` column only a conditional change copies does not compile, naming the condition" do
+      body = """
+      facade do
+        source AshStrangler.Test.Facades.Task
+
+        map :id, from: :id
+        map :notes, from: :internal_notes
+
+        hide :org_id, because: "The probe has no tenants."
+        hide :name, because: "Not part of this vocabulary."
+        hide :status, because: "Not part of this vocabulary."
+        hide :estimate_minutes, because: "The probe does not show effort."
+        defer :legacy_ref
+
+        write :annotate, via: :annotate_if_estimated, accepts: [:notes]
+      end
+      """
+
+      message = assert_rejected_by(AshStrangler.Facade.Verifiers.VerifyWrites, body)
+      assert message =~ "`via: :annotate_if_estimated` neither accepts"
+      assert message =~ "copies :note only when present(attributes: [:estimate_minutes]"
     end
 
     test "a write naming no `sets:` and no `accepts:` does not compile" do

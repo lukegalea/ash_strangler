@@ -70,6 +70,7 @@ defmodule AshStrangler.Facade do
       AshStrangler.Facade.Verifiers.VerifySource,
       AshStrangler.Facade.Verifiers.VerifyOwnShape,
       AshStrangler.Facade.Verifiers.VerifySensitive,
+      AshStrangler.Facade.Verifiers.VerifyPublic,
       AshStrangler.Facade.Verifiers.VerifyWrites,
       AshStrangler.Facade.Verifiers.VerifyEstate,
       AshStrangler.Facade.Verifiers.VerifyAuthorization,

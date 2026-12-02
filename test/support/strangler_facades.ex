@@ -41,6 +41,8 @@ defmodule AshStrangler.Test.Facades do
     resource AshStrangler.Test.Facades.CabinetView
     resource AshStrangler.Test.Facades.Flag
     resource AshStrangler.Test.Facades.FlagView
+    resource AshStrangler.Test.Facades.Account
+    resource AshStrangler.Test.Facades.AccountView
   end
 end
 
@@ -149,6 +151,21 @@ defmodule AshStrangler.Test.Facades.Task do
       argument :note, :string, allow_nil?: false
 
       change set_attribute(:internal_notes, arg(:note))
+    end
+
+    # Conditional changes: each runs only when the task carries an estimate,
+    # so neither is something the action does on every call.
+    update :complete_if_estimated do
+      accept []
+      change set_attribute(:status, :done), where: [present(:estimate_minutes)]
+    end
+
+    update :annotate_if_estimated do
+      accept []
+
+      argument :note, :string, allow_nil?: false
+
+      change set_attribute(:internal_notes, arg(:note)), where: [present(:estimate_minutes)]
     end
   end
 
@@ -276,6 +293,9 @@ defmodule AshStrangler.Test.Facades.Credential do
 
   calculations do
     calculate :masked_line, :string, expr(holder <> " " <> number), public?: true
+
+    # Private: kept out of the public interfaces, so a facade may not offer it there.
+    calculate :holder_key, :string, expr(holder)
   end
 
   field_policies do
@@ -459,7 +479,8 @@ defmodule AshStrangler.Test.Facades.UserContact do
     extensions: [AshStrangler.Facade]
 
   attributes do
-    attribute :id, :uuid, primary_key?: true, allow_nil?: false, public?: true
+    # Private, as the twin's own `id` is: a facade is no more public than its source.
+    attribute :id, :uuid, primary_key?: true, allow_nil?: false
     attribute :email, :ci_string, public?: true
   end
 
@@ -844,5 +865,86 @@ defmodule AshStrangler.Test.Facades.TaggedItem do
     hide :estimate_minutes, because: "Not part of this vocabulary."
     hide :internal_notes, because: "Not part of this vocabulary."
     hide :legacy_ref, because: "Not part of this vocabulary."
+  end
+end
+
+defmodule AshStrangler.Test.Facades.CheckedBalance do
+  @moduledoc """
+  The Account's `checked_balance`: the balance, raising for a negative one. A
+  facade write loads it after the source update, so a negative balance is an
+  error raised after the update has run.
+  """
+  use Ash.Resource.Calculation
+
+  @impl true
+  def load(_query, _opts, _context), do: [:balance]
+
+  @impl true
+  def calculate(records, _opts, _context) do
+    Enum.map(records, fn
+      %{balance: balance} when balance < 0 -> raise ArgumentError, "a balance below zero"
+      %{balance: balance} -> balance
+    end)
+  end
+end
+
+defmodule AshStrangler.Test.Facades.Account do
+  @moduledoc """
+  A source on the test repo, so a facade write runs in a real transaction. The
+  test that uses it creates its table inside the test's own transaction.
+  """
+  use Ash.Resource,
+    domain: AshStrangler.Test.Facades,
+    data_layer: AshPostgres.DataLayer
+
+  postgres do
+    table "facade_accounts"
+    repo AshStrangler.TestRepo
+    migrate? false
+  end
+
+  attributes do
+    attribute :id, :uuid, primary_key?: true, allow_nil?: false, public?: true
+    attribute :balance, :integer, allow_nil?: false, public?: true
+  end
+
+  actions do
+    defaults [:read]
+
+    create :open do
+      accept [:id, :balance]
+    end
+
+    update :set_balance do
+      accept [:balance]
+    end
+  end
+
+  calculations do
+    calculate :checked_balance, :integer, AshStrangler.Test.Facades.CheckedBalance, public?: true
+  end
+end
+
+defmodule AshStrangler.Test.Facades.AccountView do
+  @moduledoc "The facade over the Account: its write loads `checked_balance` after the update."
+  use Ash.Resource,
+    domain: AshStrangler.Test.Facades,
+    data_layer: Ash.DataLayer.Simple,
+    extensions: [AshStrangler.Facade]
+
+  attributes do
+    attribute :id, :uuid, primary_key?: true, allow_nil?: false, public?: true
+    attribute :balance, :integer, public?: true
+    attribute :checked, :integer, public?: true
+  end
+
+  facade do
+    source AshStrangler.Test.Facades.Account
+
+    map :id, from: :id
+    map :balance, from: :balance
+    map :checked, from: :checked_balance
+
+    write :set_balance, via: :set_balance, accepts: [:balance]
   end
 end

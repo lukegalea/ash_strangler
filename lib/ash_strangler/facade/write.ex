@@ -36,6 +36,14 @@ defmodule AshStrangler.Facade.Write do
      read does: the same mapping (`AshStrangler.Facade.Record`), with the
      source calculations and aggregates the lenses read loaded first. No
      second source action runs to produce the return value.
+
+  Steps 2 to 5 run in one transaction over the source's data layer
+  (`Ash.transact/3`): an error after the source update rolls it back, with
+  whatever the source action wrote in its transaction, so a failed write is
+  never half-committed and a retry never writes twice. Over a data layer that
+  cannot transact (ETS, say) the steps run without one, as the source's own
+  actions do there. Inside a transaction the caller opened, a failed write
+  rolls that transaction back, as a failed source action would.
   """
 
   use Ash.Resource.Actions.Implementation
@@ -57,23 +65,40 @@ defmodule AshStrangler.Facade.Write do
     else
       facade = input.resource
       source = Info.source(facade)
-      lenses = Info.lenses(facade)
 
-      with :ok <- tenant_required(facade, source, context),
-           {:ok, write} <- write(facade, input),
-           {:ok, source_row} <- source_row(facade, source, input, context),
-           {:ok, source_input} <- source_input(write, facade, source, input, source_row) do
-        source_row
-        |> Ash.Changeset.for_update(write.via, source_input, source_opts(context))
-        # The record the write returns is the one a read returns, so the
-        # update loads the same source calculations and aggregates the lenses
-        # read (`AshStrangler.Facade.Record`).
-        |> Ash.Changeset.load(Record.load_fields(lenses, source))
-        |> Ash.update()
-        |> case do
-          {:ok, updated} -> {:ok, Record.record(updated, facade, lenses, source)}
-          {:error, error} -> {:error, error}
-        end
+      transact(source, context, fn -> write_through(input, facade, source, context) end)
+    end
+  end
+
+  # Steps 2 to 5, in one transaction over the source's data layer where it has them.
+  defp transact(source, context, fun) do
+    if Ash.DataLayer.data_layer_can?(source, :transact) do
+      case Ash.transact(source, fun, tenant: context.tenant) do
+        {:ok, result} -> result
+        {:error, error} -> {:error, error}
+      end
+    else
+      fun.()
+    end
+  end
+
+  defp write_through(input, facade, source, context) do
+    lenses = Info.lenses(facade)
+
+    with :ok <- tenant_required(facade, source, context),
+         {:ok, write} <- write(facade, input),
+         {:ok, source_row} <- source_row(facade, source, input, context),
+         {:ok, source_input} <- source_input(write, facade, source, input, source_row) do
+      source_row
+      |> Ash.Changeset.for_update(write.via, source_input, source_opts(context))
+      # The record the write returns is the one a read returns, so the
+      # update loads the same source calculations and aggregates the lenses
+      # read (`AshStrangler.Facade.Record`).
+      |> Ash.Changeset.load(Record.load_fields(lenses, source))
+      |> Ash.update()
+      |> case do
+        {:ok, updated} -> {:ok, Record.record(updated, facade, lenses, source)}
+        {:error, error} -> {:error, error}
       end
     end
   end

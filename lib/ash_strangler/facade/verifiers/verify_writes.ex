@@ -22,11 +22,14 @@ defmodule AshStrangler.Facade.Verifiers.VerifyWrites do
       `Ash.Resource.Change.SetAttribute`, or a state machine's
       `transition_state` (which sets the machine's state attribute to its
       target), possibly wrapped by `AshEvents.Events.ReplayChangeWrapper` when
-      the source carries events;
+      the source carries events. A change with a `where:` runs on some calls
+      only, so it does not count: such a write is refused naming the action
+      and the condition, since it would report success with the value
+      unchanged;
     * every `accepts:` attribute's source column must reach the action as an
       input — in its `accept`, or as an argument the action copies into that
-      column with `set_attribute(column, arg(name))` — so the write is refused
-      before it can silently do nothing.
+      column with `set_attribute(column, arg(name))`, without a `where:` — so
+      the write is refused before it can silently do nothing.
 
   Every `route` names writes of this facade, each setting the routed attribute
   by value and no two to the same value.
@@ -218,13 +221,30 @@ defmodule AshStrangler.Facade.Verifiers.VerifyWrites do
         {:ok, columns_and_values} ->
           for {column, column_value} <- columns_and_values,
               !sets?(action, source, column, column_value) do
-            "`via: #{inspect(action.name)}` does not set #{inspect(column)} to " <>
-              "#{inspect(column_value)} (from `sets: [#{inspect(attribute)}: " <>
-              "#{inspect(value)}]`). It sets: #{inspect(action_sets(action, source))}. A write's " <>
-              "declaration must be what the source action actually does."
+            unset_problem(action, source, column, column_value, attribute, value)
           end
       end
     end)
+  end
+
+  # A change with a `where:` sets the column on some calls only, so it is not
+  # what the action does: the write would report success and leave the value.
+  defp unset_problem(action, source, column, column_value, attribute, value) do
+    from = "(from `sets: [#{inspect(attribute)}: #{inspect(value)}]`)"
+
+    case Enum.find(conditional_sets(action, source), &match?({^column, ^column_value, _}, &1)) do
+      {_, _, conditions} ->
+        "`via: #{inspect(action.name)}` sets #{inspect(column)} to #{inspect(column_value)} " <>
+          "#{from} only when #{conditions_text(conditions)}. A conditional change does not " <>
+          "count: a write's declaration must be what the source action always does, or the " <>
+          "write would report success with the value unchanged."
+
+      nil ->
+        "`via: #{inspect(action.name)}` does not set #{inspect(column)} to " <>
+          "#{inspect(column_value)} #{from}. It sets: " <>
+          "#{inspect(action_sets(action, source))}. A write's declaration must be what the " <>
+          "source action actually does."
+    end
   end
 
   defp accepts_problems(_write, action, _source, _lenses)
@@ -241,11 +261,41 @@ defmodule AshStrangler.Facade.Verifiers.VerifyWrites do
       for column <- columns, !input?(action, accept, column) do
         "`accepts: [#{inspect(attribute)}]` writes #{inspect(column)}, which " <>
           "`via: #{inspect(action.name)}` neither accepts (it accepts #{inspect(accept)}) " <>
-          "nor copies from an argument with `set_attribute(#{inspect(column)}, arg(...))`. " <>
-          "The source would drop the value and report success."
+          "nor copies from an argument with `set_attribute(#{inspect(column)}, arg(...))`" <>
+          conditional_copy(action, column) <>
+          ". The source would drop the value and report success."
       end
     end)
   end
+
+  defp conditional_copy(action, column) do
+    case Enum.find(Info.conditional_set_attributes(action), &match?({^column, {:_arg, _}, _}, &1)) do
+      {_, {:_arg, name}, conditions} ->
+        " (it copies #{inspect(name)} only when #{conditions_text(conditions)}, and a " <>
+          "conditional change does not count)"
+
+      nil ->
+        ""
+    end
+  end
+
+  # The conditions as they read in the action: `present(attributes: [:x])`.
+  defp conditions_text(conditions), do: Enum.map_join(conditions, " and ", &condition_text/1)
+
+  defp condition_text({module, opts}) when is_atom(module) and is_list(opts) do
+    name =
+      case inspect(module) do
+        "Ash.Resource.Validation." <> builtin -> Macro.underscore(builtin)
+        other -> other
+      end
+
+    "#{name}(#{Enum.map_join(opts, ", ", &option_text/1)})"
+  end
+
+  defp condition_text(condition), do: inspect(condition)
+
+  defp option_text({key, value}) when is_atom(key), do: "#{key}: #{inspect(value)}"
+  defp option_text(other), do: inspect(other)
 
   defp input?(action, accept, column),
     do: column in accept or Info.argument_for(action, column) != nil
@@ -267,6 +317,18 @@ defmodule AshStrangler.Facade.Verifiers.VerifyWrites do
   # the source says otherwise.
   defp state_attribute(source),
     do: Spark.Dsl.Extension.get_opt(source, [:state_machine], :state_attribute, :state)
+
+  # What the source action sets only on some calls: its conditional
+  # `set_attribute` and `transition_state` changes, with their conditions.
+  defp conditional_sets(action, source) do
+    Info.conditional_set_attributes(action) ++
+      for {{@transition_state, opts}, conditions} <- Info.conditional_changes(action),
+          is_list(opts),
+          target = opts[:target],
+          is_atom(target) and not is_nil(target) do
+        {state_attribute(source), target, conditions}
+      end
+  end
 
   defp sets?(action, source, column, value) do
     {column, value} in action_sets(action, source)
