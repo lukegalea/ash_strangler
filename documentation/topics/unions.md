@@ -176,6 +176,9 @@ never take effect. Values are compared as text, as the trigger compares them, so
 holds. On a `:dual_write` branch the compiler refuses a legacy column that a `collapse` writes and
 another mapping writes too. On any branch it refuses a `touch()` in a `set:`, and a `set:` column
 that forms the row's key: the legacy table allocates the key, and the trigger finds the row by it.
+Where an insert through the branch writes the collapse, it also refuses a `set:` value that reads a
+column, as `expr(seen_at || now())` does: an insert has no stored row to read. A collapse declares
+at most one `:otherwise` clause.
 `lens_kinds/2` reports the column as an `:expression`.
 
 ## What is generated

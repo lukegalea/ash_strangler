@@ -267,9 +267,26 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
         do: problem
       ),
       Enum.map(collapses, &repeated_values/1),
+      Enum.map(collapses, &repeated_otherwise/1),
       unfilled_on_insert(branch, collapses),
+      unreadable_on_insert(branch, collapses),
       states_held
     ])
+  end
+
+  # The read's ELSE and an insert's held columns take the first `:otherwise` clause, so no row
+  # ever reads a later one.
+  defp repeated_otherwise(%Collapse{attribute: a, states: states}) do
+    case for(%{when: :otherwise, value: value} <- states, do: value) do
+      [_, _ | _] = values ->
+        [
+          "collapse #{inspect(a)} declares more than one `:otherwise` clause: " <>
+            Enum.map_join(values, ", ", &inspect/1) <> ". The view reads only the first"
+        ]
+
+      _ ->
+        []
+    end
   end
 
   # A write takes the first clause of a value, so a later clause for it never takes effect. The
@@ -329,6 +346,30 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
               "collapse #{inspect(a)}: an insert through the branch writes #{inspect(column)}, and neither " <>
                 "`insert_through`'s `set:` nor the `:otherwise` state's `set:` gives it a value: " <>
                 "name it in one of them (`#{column}: nil` for NULL)"
+    end
+  end
+
+  # An insert prints the `set:` values of every collapse it writes into its `VALUES`, where there
+  # is no stored row: a column that a value reads would fail every insert through the branch.
+  defp unreadable_on_insert(branch, collapses) do
+    case Info.insert_through(branch) do
+      nil ->
+        []
+
+      it ->
+        skipped = Info.not_written_back(branch)
+
+        for %Collapse{attribute: a, states: states} <- collapses,
+            a not in skipped,
+            it.columns == [] or a in it.columns,
+            %{set: set, value: value} <- states,
+            {column, set_value} <- set || [],
+            refs = for({_path, ref} <- Expr.refs(set_value), uniq: true, do: ref),
+            refs != [],
+            do:
+              "collapse #{inspect(a)}: state #{inspect(value)} sets #{inspect(column)} to an expression " <>
+                "that reads #{Enum.map_join(refs, ", ", &inspect/1)}, and an insert through the branch " <>
+                "has no stored row to read"
     end
   end
 

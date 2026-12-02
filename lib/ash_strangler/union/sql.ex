@@ -831,22 +831,18 @@ defmodule AshStrangler.Union.Sql do
 
   # The forward CASE, in the order of the shared-row collapse (`AshStrangler.Lens`): the extension
   # states first, because a state written there outranks anything the legacy columns could imply;
-  # then the `when:` guards over the twin's columns, `derived:` ones included; then `:otherwise`.
-  # A refused or lossy state is never read.
+  # then the `when:` guards over the twin's columns, `derived:` ones included; then `:otherwise`,
+  # wherever each is declared. A refused or lossy state is never read.
   defp collapse_read_sql(%Collapse{states: states}, frame) do
-    arms =
-      Enum.flat_map(states, fn
-        %{representation: {:extension, column}, value: value} ->
-          [
+    extension_arms =
+      for %{representation: {:extension, column}, value: value} <- states,
+          do:
             " WHEN strangler_ext.#{q(column)} = #{state_literal(value)} THEN #{state_literal(value)}"
-          ]
 
-        %{representation: nil, when: guard, value: value} when guard not in [nil, :otherwise] ->
-          [" WHEN #{Printer.to_sql(guard, ref: frame)} THEN #{state_literal(value)}"]
-
-        _state ->
-          []
-      end)
+    guard_arms =
+      for %{representation: nil, when: guard, value: value} <- states,
+          guard not in [nil, :otherwise],
+          do: " WHEN #{Printer.to_sql(guard, ref: frame)} THEN #{state_literal(value)}"
 
     fallback =
       case Enum.find(states, &(&1.when == :otherwise)) do
@@ -854,7 +850,7 @@ defmodule AshStrangler.Union.Sql do
         state -> state_literal(state.value)
       end
 
-    "(CASE#{Enum.join(arms)} ELSE #{fallback} END)"
+    "(CASE#{Enum.join(extension_arms ++ guard_arms)} ELSE #{fallback} END)"
   end
 
   # A write is refused before anything is stored when its value is one no clause may write: a
