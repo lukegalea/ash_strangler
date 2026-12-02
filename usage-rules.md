@@ -588,7 +588,7 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
   transaction over the source's data layer: an error after the source update
   rolls it back. `query.filter` travels whole to the source, policy filter
   included: a filter the caller cannot read matches nothing, and a sort by
-  one is refused.
+  one, or a calculation loaded over one, is refused.
 - A hop chain over a facade source is read hop by hop
   (`AshStrangler.Facade.Info.hops/1`): one `%Facade.Hop{}` per hop, with the
   hop's own mapping version, dataset and edges. No hop trusts the description

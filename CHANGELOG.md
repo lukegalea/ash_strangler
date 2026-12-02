@@ -78,6 +78,15 @@ Requires Elixir 1.20 or later.
   refusal names the action and the condition. `Info.changes/1` and
   `Info.set_attributes/1` leave such changes out; `Info.conditional_changes/1`
   and `Info.conditional_set_attributes/1` list them.
+- **A calculation over a withheld facade attribute is refused.** A
+  calculation or aggregate loaded on a facade read is computed over the facade
+  record, where a value the caller may not read is a forbidden field, so it
+  came back `nil`, which reads as an answer, where the source refuses the
+  same question. A preparation every facade read now carries,
+  `AshStrangler.Facade.Preparations.RefuseWithheldLoads`, refuses it with an
+  `Ash.Error.Query.InvalidQuery` naming the calculation and the attribute,
+  using the check a facade sort makes. With `authorize?: false`, or with the
+  grant, it computes as before.
 - **A facade attribute is no more public than its source field.** A new
   verifier, `VerifyPublic`, refuses a `public? true` facade attribute whose
   lens reads a private source attribute, calculation or aggregate, naming

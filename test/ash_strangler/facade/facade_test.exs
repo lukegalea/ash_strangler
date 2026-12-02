@@ -538,6 +538,73 @@ defmodule AshStrangler.FacadeTest do
                |> Ash.Query.sort(number: :asc)
                |> read!(actor: %{credential_access?: true}, authorize?: true)
     end
+
+    test "a calculation over it is refused without the grant, naming the calculation and the attribute" do
+      holder = "holder_#{System.unique_integer([:positive])}"
+      credential!(holder, "555-9")
+
+      for calculation <- [
+            expr(string_length(number)),
+            expr(holder <> number),
+            expr(display <> "")
+          ] do
+        assert {:error, error} =
+                 CredentialCard
+                 |> Ash.Query.filter(expr(holder == ^holder))
+                 |> Ash.Query.calculate(:probe, :string, calculation)
+                 |> Ash.read(actor: %{}, authorize?: true)
+
+        message = Exception.message(error)
+        assert message =~ ":probe reads"
+        assert message =~ ":number" or message =~ ":display"
+        refute message =~ "555-9"
+      end
+    end
+
+    test "a calculation over it added after the read is prepared is refused too, as for no actor" do
+      holder = "holder_#{System.unique_integer([:positive])}"
+      credential!(holder, "555-9")
+
+      for actor <- [%{}, nil] do
+        assert {:error, error} =
+                 CredentialCard
+                 |> Ash.Query.for_read(:read, %{}, actor: actor, authorize?: true)
+                 |> Ash.Query.calculate(:probe, :integer, expr(string_length(number)))
+                 |> Ash.read()
+
+        assert Exception.message(error) =~ ":probe reads :number"
+      end
+    end
+
+    test "a calculation over it computes when the read is not authorized" do
+      holder = "holder_#{System.unique_integer([:positive])}"
+      credential!(holder, "555-9")
+
+      assert [%{calculations: %{probe: 5}}] =
+               CredentialCard
+               |> Ash.Query.filter(expr(holder == ^holder))
+               |> Ash.Query.calculate(:probe, :integer, expr(string_length(number)))
+               |> read!(authorize?: false)
+    end
+
+    test "a calculation over it computes with the grant, and one over a readable attribute without it" do
+      holder = "holder_#{System.unique_integer([:positive])}"
+      credential!(holder, "555-9")
+
+      assert [%{calculations: %{probe: 5}}] =
+               CredentialCard
+               |> Ash.Query.filter(expr(holder == ^holder))
+               |> Ash.Query.calculate(:probe, :integer, expr(string_length(number)))
+               |> read!(actor: %{credential_access?: true}, authorize?: true)
+
+      assert [%{calculations: %{probe: probe}}] =
+               CredentialCard
+               |> Ash.Query.filter(expr(holder == ^holder))
+               |> Ash.Query.calculate(:probe, :integer, expr(string_length(holder)))
+               |> read!(actor: %{}, authorize?: true)
+
+      assert probe == String.length(holder)
+    end
   end
 
   defp credential!(holder, number) do

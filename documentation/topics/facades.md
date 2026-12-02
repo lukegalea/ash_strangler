@@ -81,7 +81,10 @@ calculation: Ash applies no field policy to a column an expression reads, so
 computing there would bypass the source's decisions. A source value the caller
 was refused becomes a `%Ash.ForbiddenField{}` named for the *facade*
 attribute — and a value computed from one (`concat`, `decode`) is forbidden
-too, never a computed value. The source row's primary key is kept as the
+too, never a computed value. A calculation or aggregate the caller loads on the
+read over such an attribute is refused, naming both
+(`AshStrangler.Facade.Preparations.RefuseWithheldLoads`): computed over the
+facade record it would come back `nil`, which reads as an answer. The source row's primary key is kept as the
 record's `:source` metadata.
 
 Three limits are facts, not oversights:
