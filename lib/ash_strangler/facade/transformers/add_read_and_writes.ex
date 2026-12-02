@@ -34,6 +34,20 @@ defmodule AshStrangler.Facade.Transformers.AddReadAndWrites do
         Transformer.add_entity(dsl, [:actions], read_action(), type: :append)
       end
 
+    # Every read refuses a load computed from an attribute the caller may not
+    # read (`AshStrangler.Facade.Preparations.RefuseWithheldLoads`).
+    dsl =
+      Transformer.add_entity(
+        dsl,
+        [:preparations],
+        %Ash.Resource.Preparation{
+          preparation: {AshStrangler.Facade.Preparations.RefuseWithheldLoads, []},
+          on: [:read],
+          where: []
+        },
+        type: :append
+      )
+
     writes = AshStrangler.Facade.Info.writes(dsl)
 
     dsl =

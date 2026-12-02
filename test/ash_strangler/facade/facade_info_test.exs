@@ -252,5 +252,23 @@ defmodule AshStrangler.Facade.InfoTest do
         assert Info.argument_for(action, :title) == nil
       end
     end
+
+    test "a change with a condition is not one the action makes, wherever the condition is kept" do
+      condition = {Ash.Resource.Validation.Present, [attributes: [:estimate]]}
+      inner = %{change: @set_note, where: [condition]}
+
+      for change <- [
+            %{change: @set_note, where: [condition]},
+            %{change: {@wrapper, [change: inner]}, where: [condition]},
+            %{change: {@wrapper, [change: inner]}, where: []}
+          ] do
+        action = %{changes: [change]}
+        assert Info.changes(action) == []
+        assert Info.set_attributes(action) == []
+        assert Info.argument_for(action, :notes) == nil
+        assert Info.conditional_changes(action) == [{@set_note, [condition]}]
+        assert Info.conditional_set_attributes(action) == [{:notes, {:_arg, :note}, [condition]}]
+      end
+    end
   end
 end

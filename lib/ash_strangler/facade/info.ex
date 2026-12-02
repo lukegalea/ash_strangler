@@ -225,33 +225,81 @@ defmodule AshStrangler.Facade.Info do
   @set_attribute :"Elixir.Ash.Resource.Change.SetAttribute"
 
   @doc """
-  The changes of a source action as `{module, options}` pairs, a change wrapped
-  for replay (`AshEvents.Events.ReplayChangeWrapper`, when the source carries
-  events) shown as the change it wraps.
+  The changes of a source action that always run, as `{module, options}`
+  pairs, a change wrapped for replay (`AshEvents.Events.ReplayChangeWrapper`,
+  when the source carries events) shown as the change it wraps.
+
+  A change with a condition (`where:`) is left out: it runs only on some
+  calls, so nothing it does is something the action does. See
+  `conditional_changes/1`.
   """
   @spec changes(Ash.Resource.Actions.action()) :: [{module(), keyword()}]
   def changes(action) do
+    for {change, []} <- change_entries(action), do: change
+  end
+
+  @doc """
+  The changes of a source action that run only when a condition holds, as
+  `{{module, options}, conditions}`: the change as `changes/1` shows it, and
+  its `where:` validations as `{module, options}` pairs.
+  """
+  @spec conditional_changes(Ash.Resource.Actions.action()) :: [
+          {{module(), keyword()}, [{module(), keyword()}]}
+        ]
+  def conditional_changes(action) do
+    for {change, [_ | _] = conditions} <- change_entries(action), do: {change, conditions}
+  end
+
+  # Each change with its conditions. A replay wrapper copies the wrapped
+  # change's `where:` onto itself; the wrapped change's own is read too, so a
+  # condition counts wherever it is kept.
+  defp change_entries(action) do
     Enum.flat_map(action.changes, fn
-      %{change: {@replay_wrapper, opts}} when is_list(opts) -> unwrap(opts[:change])
-      %{change: change} -> [change]
-      _ -> []
+      %{change: {@replay_wrapper, opts}} = wrapper when is_list(opts) ->
+        for {change, conditions} <- unwrap(opts[:change]),
+            do: {change, Enum.uniq(conditions(wrapper) ++ conditions)}
+
+      %{change: change} = entry ->
+        [{change, conditions(entry)}]
+
+      _ ->
+        []
     end)
   end
 
   # The wrapped change, as the wrapper keeps it: an `Ash.Resource.Change` struct
   # (what `ash_events` stores) or the `{module, options}` pair itself.
-  defp unwrap(%{change: change}), do: [change]
-  defp unwrap({module, opts} = change) when is_atom(module) and is_list(opts), do: [change]
+  defp unwrap(%{change: change} = entry), do: [{change, conditions(entry)}]
+  defp unwrap({module, opts} = change) when is_atom(module) and is_list(opts), do: [{change, []}]
   defp unwrap(_), do: []
+
+  defp conditions(entry), do: List.wrap(Map.get(entry, :where))
 
   @doc """
   What a source action sets to a fixed value or copies from an argument, as
-  `{attribute, value}` pairs: its `set_attribute` changes. A copied argument is
-  the value `{:_arg, name}`.
+  `{attribute, value}` pairs: its `set_attribute` changes that always run. A
+  copied argument is the value `{:_arg, name}`.
   """
   @spec set_attributes(Ash.Resource.Actions.action()) :: [{atom(), term()}]
-  def set_attributes(action) do
-    for {@set_attribute, opts} <- changes(action),
+  def set_attributes(action), do: set_attribute_pairs(changes(action))
+
+  @doc """
+  What a source action sets only when a condition holds, as
+  `{attribute, value, conditions}`: its `set_attribute` changes with a
+  `where:`. Never part of `set_attributes/1`.
+  """
+  @spec conditional_set_attributes(Ash.Resource.Actions.action()) :: [
+          {atom(), term(), [{module(), keyword()}]}
+        ]
+  def conditional_set_attributes(action) do
+    for {change, conditions} <- conditional_changes(action),
+        {attribute, value} <- set_attribute_pairs([change]) do
+      {attribute, value, conditions}
+    end
+  end
+
+  defp set_attribute_pairs(changes) do
+    for {@set_attribute, opts} <- changes,
         is_list(opts) and is_atom(opts[:attribute]) and Keyword.has_key?(opts, :value) do
       {opts[:attribute], opts[:value]}
     end

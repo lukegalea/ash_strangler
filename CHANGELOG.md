@@ -64,6 +64,35 @@ Requires Elixir 1.20 or later.
 
 ### Bug fixes
 
+- **A facade write is one transaction over its source.** The source row read,
+  the source update and the mapping back now run in one `Ash.transact/3` over
+  the source's data layer, so an error after the source update rolls it back,
+  with whatever the source action wrote in its transaction. Before, the
+  update was already committed and a retry wrote twice. A data layer that
+  cannot transact runs as before.
+- **A conditional change no longer passes as a write's route.** `VerifyWrites`
+  read a `set_attribute` (or `transition_state`) with a `where:` as one the
+  action always makes, so a `sets:` write over it compiled and then returned
+  success with the value unchanged. A change with a condition no longer
+  counts, for `sets:` and for an `accepts:` column copied from an argument; the
+  refusal names the action and the condition. `Info.changes/1` and
+  `Info.set_attributes/1` leave such changes out; `Info.conditional_changes/1`
+  and `Info.conditional_set_attributes/1` list them.
+- **A calculation over a withheld facade attribute is refused.** A
+  calculation or aggregate loaded on a facade read is computed over the facade
+  record, where a value the caller may not read is a forbidden field, so it
+  came back `nil`, which reads as an answer, where the source refuses the
+  same question. A preparation every facade read now carries,
+  `AshStrangler.Facade.Preparations.RefuseWithheldLoads`, refuses it with an
+  `Ash.Error.Query.InvalidQuery` naming the calculation and the attribute,
+  using the check a facade sort makes. With `authorize?: false`, or with the
+  grant, it computes as before.
+- **A facade attribute is no more public than its source field.** A new
+  verifier, `VerifyPublic`, refuses a `public? true` facade attribute whose
+  lens reads a private source attribute, calculation or aggregate, naming
+  both: through the facade it would reach `filter_input`, `sort_input` and the
+  API extensions, which the source keeps it out of. A private facade attribute
+  over a public field compiles.
 - **A facade comparison of two of its attributes compares their source
   values.** The backward rewrite was taken whenever the left side was an exact
   lens, even when the right side was itself an expression: a rename's put
