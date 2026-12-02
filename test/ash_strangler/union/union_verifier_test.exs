@@ -603,5 +603,75 @@ defmodule AshStrangler.UnionVerifierTest do
       assert rejection(collapse_union(stage <> "\nextension [:note]")) =~
                "collapse :stage: state :live sets :id, which forms the row's key: the legacy table allocates the key itself"
     end
+
+    test "more than one `:otherwise` clause" do
+      drafting = "state :drafting, when: :otherwise, set: [processed: false]"
+
+      stage =
+        String.replace(
+          @stage,
+          drafting,
+          drafting <> "\n  state :parked, when: :otherwise, set: [processed: nil]"
+        )
+
+      assert rejection(collapse_union(stage <> "\nextension [:note]")) =~
+               "collapse :stage declares more than one `:otherwise` clause: :drafting, :parked"
+    end
+
+    test "a set value that reads a column, on a collapse an insert through the branch writes" do
+      stage =
+        String.replace(@stage, "verified: true", "verified: expr(verified || true)")
+
+      union = fn insert -> collapse_union(stage <> "\nextension [:note]\n" <> insert) end
+
+      assert rejection(
+               union.(~S|insert_through because: "why", set: [processed: true, verified: false]|)
+             ) =~
+               "collapse :stage: state :live sets :verified to an expression that reads :verified, " <>
+                 "and an insert through the branch has no stored row to read"
+
+      # An update reads the stored row, and an insert that does not write the collapse prints none
+      # of its values.
+      for accepted <- ["", ~S|insert_through [:title], because: "why", set: [processed: true]|] do
+        assert :ok = VerifyUnion.verify(probe(union.(accepted)).spark_dsl_config())
+      end
+    end
+
+    test "a set value of touch()" do
+      stage = String.replace(@stage, "set: [verified: true]", "set: [created_at: touch()]")
+
+      assert rejection(collapse_union(stage <> "\nextension [:note]")) =~
+               "collapse :stage: state :live sets :created_at to `touch()`, which a union branch does not write"
+    end
+
+    @phase ~S"""
+    collapse :phase do
+      state :held, representation: {:extension, :phase_state}
+      state :open, when: :otherwise, set: [payment_term: "open"]
+    end
+    """
+
+    @two_collapses "column :stage, :string\ncolumn :phase, :string\ncolumn :note, :string"
+
+    test "two collapses that write one legacy column" do
+      phase = String.replace(@phase, ~S|payment_term: "open"|, "processed: true")
+
+      assert rejection(collapse_union(@stage <> phase <> "extension [:note]", @two_collapses)) =~
+               "collapses :stage, :phase all write :processed, which a :dual_write write cannot set twice"
+    end
+
+    test "an extension state column that is a declared column" do
+      stage = String.replace(@stage, "{:extension, :stage_state}", "{:extension, :note}")
+
+      assert rejection(collapse_union(stage <> "\nextension [:note]")) =~
+               "collapse :stage keeps its extension states in :note, which is a declared column"
+    end
+
+    test "two collapses that keep their states in one extension column" do
+      phase = String.replace(@phase, "{:extension, :phase_state}", "{:extension, :stage_state}")
+
+      assert rejection(collapse_union(@stage <> phase <> "extension [:note]", @two_collapses)) =~
+               "collapses :stage, :phase all keep extension states in :stage_state"
+    end
   end
 end

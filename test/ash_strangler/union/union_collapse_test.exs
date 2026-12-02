@@ -192,6 +192,24 @@ defmodule AshStrangler.UnionCollapseTest do
     assert [[nil]] = stage_state(union, id)
   end
 
+  test "an extension state is read first wherever its clause is declared" do
+    stage = ~S"""
+    collapse :stage do
+      state :live, when: expr(processed == true), set: [verified: true]
+      state :reviewing, representation: {:extension, :stage_state}
+      state :drafting, when: :otherwise, set: [processed: false]
+    end
+    """
+
+    {view, table, union} = install!(stage, ["'old', true, false, NULL"])
+
+    [[id]] = q!("UPDATE #{view} SET stage = 'reviewing' WHERE display = 'old' RETURNING id")
+
+    assert [["reviewing"]] = stage_state(union, id)
+    assert [[true, false]] = q!("SELECT processed, verified FROM #{table}")
+    assert [["reviewing"]] = q!("SELECT stage FROM #{view} WHERE id = $1", [id])
+  end
+
   test "an update that leaves the column alone writes no state: a legacy row gains none, and a row in an extension state keeps it" do
     {view, table, union} = install!(@collapse, ["'old', false, false, NULL"])
 
