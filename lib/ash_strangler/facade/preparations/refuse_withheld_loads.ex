@@ -10,9 +10,10 @@ defmodule AshStrangler.Facade.Preparations.RefuseWithheldLoads do
   Such a load is computed over the facade record after the read, where the
   withheld value is a `%Ash.ForbiddenField{}`: it would come back `nil`,
   which reads as an answer, where a source that guards the column refuses the
-  same question. The check is the one a facade sort makes: an attribute is
-  withheld when the caller may not see a source field its lens reads
-  (`Ash.can_see_fields?/3` on the source's read action). With `authorize?
+  same question. The check is the one a facade filter and sort make
+  (`AshStrangler.Facade.Read`): an attribute is withheld when the caller may
+  not see a source field its lens reads (`Ash.can_see_fields?/3` on the
+  source's read action). With `authorize?
   false` nothing is withheld.
 
   It runs when the read is prepared, and again as a `before_transaction` hook
@@ -25,7 +26,7 @@ defmodule AshStrangler.Facade.Preparations.RefuseWithheldLoads do
   use Ash.Resource.Preparation
 
   alias Ash.Error.Query.InvalidQuery
-  alias AshStrangler.Facade.Info
+  alias AshStrangler.Facade.Read
 
   # It reads the query and the actor, never the clock.
   @impl true
@@ -48,27 +49,14 @@ defmodule AshStrangler.Facade.Preparations.RefuseWithheldLoads do
   @doc false
   @spec refuse(Ash.Query.t(), term()) :: Ash.Query.t() | {:error, term()}
   def refuse(%Ash.Query{resource: facade} = query, actor) do
-    source = Info.source(facade)
-    lenses = Info.lenses(facade)
     loads = Map.values(query.calculations) ++ Map.values(query.aggregates)
 
     Enum.find_value(loads, query, fn load ->
-      case Enum.find(attributes_read(load, facade), &withheld?(&1, facade, source, lenses, actor)) do
+      case Enum.find(attributes_read(load, facade), &Read.withheld?(facade, &1, actor)) do
         nil -> nil
         attribute -> {:error, refusal(load, attribute)}
       end
     end)
-  end
-
-  defp withheld?(attribute, facade, source, lenses, actor) do
-    fields =
-      lenses
-      |> Map.take([attribute])
-      |> Map.values()
-      |> Info.source_attributes()
-      |> Enum.to_list()
-
-    fields != [] and !Ash.can_see_fields?({source, Info.read_action(facade)}, actor, fields)
   end
 
   defp refusal(load, attribute) do

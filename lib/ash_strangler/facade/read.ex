@@ -20,13 +20,16 @@ defmodule AshStrangler.Facade.Read do
 
   The filter travels **as the caller's input**: its references are marked
   `input? true` on the source, so the source's own field policies redact it
-  the way they redact any caller-supplied filter. A filter on a column the
-  caller may not read therefore matches nothing, rather than matching on a
-  value they were never shown.
+  the way they redact any caller-supplied filter.
 
-  A sort by a facade attribute whose lens reads a column the caller may not
-  read is refused: sorting is reading an order, and an order the caller
-  cannot see is a leak, not a convenience.
+  A filter or a sort on a facade attribute whose lens reads a column the
+  caller may not read is refused, with an `Ash.Error.Forbidden.ForbiddenField`
+  naming the facade attribute. A filter on a withheld value is a question
+  about it: answered, it comes back empty, or (`is_nil/1` over a value
+  redacted to nil) with every row, and either reads as an answer. A sort is
+  reading an order, and an order the caller cannot see is a leak, not a
+  convenience. `Ash.read_one/2` and `Ash.first/3` run the same read, so they
+  are refused the same way rather than returning a row or a placeholder.
 
   ## Two refusals of the read itself
 
@@ -72,7 +75,8 @@ defmodule AshStrangler.Facade.Read do
          :ok <- refuse_as_of(source, query.as_of),
          {:ok, filter} <- Translate.filter(lenses, query.filter, source),
          {:ok, sort} <- Translate.sort(lenses, query.sort),
-         :ok <- readable_sort!(facade, source, lenses, query.sort, context) do
+         :ok <- readable!(facade, filtered(query.filter), context),
+         :ok <- readable!(facade, sorted(query.sort), context) do
       facade_query = query
       sorted = Enum.zip(query.sort, sort)
 
@@ -202,60 +206,55 @@ defmodule AshStrangler.Facade.Read do
     end
   end
 
-  # A read's sort asks for an order over values; a column the caller may not
-  # read is an order they may not have. Only the fields the sorted lenses read
-  # are in question, and only when the caller asked to be authorized at all:
-  # with `authorize? false` the source hides nothing.
-  defp readable_sort!(_facade, _source, _lenses, sort, _context) when sort in [nil, []], do: :ok
+  # The facade attributes a filter names. Translation has already refused a
+  # reference through a relationship, so only the facade's own are left.
+  defp filtered(nil), do: []
+  defp filtered(%Ash.Filter{expression: expression}), do: filtered(expression)
 
-  defp readable_sort!(facade, source, lenses, sort, context) do
-    authorize? = context[:authorize?]
-    sorted_attributes = Enum.map(sort, &elem(&1, 0))
+  defp filtered(expression) do
+    expression
+    |> Ash.Filter.list_refs()
+    |> Enum.filter(&(&1.relationship_path == []))
+    |> Enum.map(&field_name(&1.attribute))
+    |> Enum.uniq()
+  end
 
+  defp sorted(sort), do: Enum.map(sort || [], &field_name(elem(&1, 0)))
+
+  defp field_name(%{name: name}), do: name
+  defp field_name(name), do: name
+
+  # A filter or sort over a facade attribute asks a question of the source
+  # fields its lens reads; a field the caller may not read is a question they
+  # may not ask. Only the caller who asked to be authorized is refused: with
+  # `authorize? false` the source hides nothing.
+  defp readable!(facade, attributes, context) do
+    if context[:authorize?] do
+      case Enum.find(attributes, &withheld?(facade, &1, context[:actor])) do
+        nil -> :ok
+        attribute -> {:error, ForbiddenField.exception(resource: facade, field: attribute)}
+      end
+    else
+      :ok
+    end
+  end
+
+  @doc false
+  # Whether `actor` may not read a source field the lens of the facade
+  # `attribute` reads (`Ash.can_see_fields?/3` on the source's read action).
+  # An attribute that reads no source field (a constant, a key) withholds
+  # nothing.
+  @spec withheld?(Ash.Resource.t(), atom(), term()) :: boolean()
+  def withheld?(facade, attribute, actor) do
     fields =
-      lenses
-      |> Map.take(sorted_attributes)
+      facade
+      |> Info.lenses()
+      |> Map.take([attribute])
       |> Map.values()
       |> Info.source_attributes()
       |> Enum.to_list()
 
-    cond do
-      !authorize? ->
-        :ok
-
-      fields == [] ->
-        :ok
-
-      Ash.can_see_fields?({source, Info.read_action(facade)}, context[:actor], fields) ->
-        :ok
-
-      true ->
-        {:error, forbidden_sorted_field(facade, source, lenses, sorted_attributes, context)}
-    end
-  end
-
-  defp forbidden_sorted_field(facade, source, lenses, sorted_attributes, context) do
-    hidden =
-      sorted_attributes
-      |> Enum.map(fn attribute ->
-        {attribute,
-         lenses
-         |> Map.fetch!(attribute)
-         |> then(&[&1])
-         |> Info.source_attributes()
-         |> Enum.to_list()}
-      end)
-      |> Enum.find_value(fn {attribute, fields} ->
-        if fields != [] and
-             !Ash.can_see_fields?(
-               {source, Info.read_action(facade)},
-               context[:actor],
-               fields
-             ) do
-          attribute
-        end
-      end)
-
-    ForbiddenField.exception(resource: facade, field: hidden || hd(sorted_attributes))
+    fields != [] and
+      !Ash.can_see_fields?({Info.source(facade), Info.read_action(facade)}, actor, fields)
   end
 end
