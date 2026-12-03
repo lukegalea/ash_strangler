@@ -7,8 +7,8 @@ defmodule AshStrangler.FacadeTest do
   A facade reads as its caller and writes through one source action.
 
   These tests are the ADR's behaviour, not its implementation: the source's
-  policies decide what a caller sees, a filter the caller may not read matches
-  nothing, `as_of` is read-only on a facade, and one write is one source
+  policies decide what a caller sees, a filter or sort on a value the caller
+  may not read is refused, `as_of` is read-only on a facade, and one write is one source
   action — counted, not assumed.
   """
 
@@ -502,19 +502,62 @@ defmodule AshStrangler.FacadeTest do
       assert card.display == "#{holder} 555-9"
     end
 
-    test "a filter on it matches nothing without the grant, and matches with it" do
+    test "a filter on it is refused without the grant, naming the facade attribute" do
       holder = "holder_#{System.unique_integer([:positive])}"
       credential!(holder, "555-9")
 
+      # `is_nil` over a value redacted to nil would match every row; an `or`
+      # and a computed attribute (`display` reads `number`) are refused too.
+      for {filter, field} <- [
+            {expr(number == "555-9"), :number},
+            {expr(is_nil(number)), :number},
+            {expr(holder == ^holder or number == "555-9"), :number},
+            {expr(display == ^"#{holder} 555-9"), :display}
+          ] do
+        query = Ash.Query.do_filter(CredentialCard, filter)
+
+        for actor <- [%{}, nil] do
+          assert {:error, %Ash.Error.Forbidden{errors: [error]}} =
+                   Ash.read(query, actor: actor, authorize?: true)
+
+          assert %ForbiddenFieldError{field: ^field, resource: CredentialCard} = error
+        end
+
+        # The read behind `read_one` and `first`: refused, never a row or a placeholder.
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 Ash.read_one(query, actor: %{}, authorize?: true)
+
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 Ash.first(query, :number, actor: %{}, authorize?: true)
+      end
+    end
+
+    test "a filter on it answers with the grant, and when the read is not authorized" do
+      holder = "holder_#{System.unique_integer([:positive])}"
+      credential!(holder, "555-9")
+
+      query = Ash.Query.filter(CredentialCard, expr(number == "555-9"))
+
+      for opts <- [[actor: %{credential_access?: true}, authorize?: true], [authorize?: false]] do
+        assert [%{holder: ^holder}] = read!(query, opts)
+        assert %{number: "555-9"} = Ash.read_one!(query, opts)
+        assert Ash.first!(query, :number, opts) == "555-9"
+      end
+
       assert [] =
                CredentialCard
-               |> Ash.Query.filter(expr(number == "555-9"))
-               |> read!(actor: %{}, authorize?: true)
-
-      assert [_card] =
-               CredentialCard
-               |> Ash.Query.filter(expr(number == "555-9"))
+               |> Ash.Query.filter(expr(holder == ^holder and is_nil(number)))
                |> read!(actor: %{credential_access?: true}, authorize?: true)
+    end
+
+    test "a filter on a readable attribute still answers without the grant" do
+      holder = "holder_#{System.unique_integer([:positive])}"
+      credential!(holder, "555-9")
+
+      assert [%{number: %ForbiddenField{field: :number}}] =
+               CredentialCard
+               |> Ash.Query.filter(expr(holder == ^holder))
+               |> read!(actor: %{}, authorize?: true)
     end
 
     test "a sort on it is refused without the grant, naming the facade attribute" do

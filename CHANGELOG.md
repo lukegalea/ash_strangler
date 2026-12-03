@@ -64,6 +64,16 @@ Requires Elixir 1.20 or later.
 
 ### Bug fixes
 
+- **A filter on a withheld facade attribute is refused.** A filter on a facade
+  attribute whose lens reads a source field the caller may not read travelled
+  to the source as caller input, where the field policy redacted it: the read
+  came back empty, or, for `is_nil/1`, with every row and the forbidden
+  placeholder in it, and either read as an answer. `AshStrangler.Facade.Read`
+  now refuses it, as it refuses such a sort, with an
+  `Ash.Error.Forbidden.ForbiddenField` naming the facade attribute; so are
+  `Ash.read_one/2` and `Ash.first/3` over that filter. With the grant, or with
+  `authorize?: false`, the filter answers as before. A caller who relied on the
+  empty answer now gets `{:error, %Ash.Error.Forbidden{}}`.
 - **A facade write is one transaction over its source.** The source row read,
   the source update and the mapping back now run in one `Ash.transact/3` over
   the source's data layer, so an error after the source update rolls it back,

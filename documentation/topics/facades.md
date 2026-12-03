@@ -71,7 +71,13 @@ keys.
 travels — the policy filter included — translated by
 `AshStrangler.Translate.filter/3`; the sort by `Translate.sort/2`; `limit` and
 `offset` are passed. A translation error is an error, never a dropped filter:
-dropping one widens the result. Filters and sorts on a facade attribute whose
+dropping one widens the result. A filter or a sort on a facade attribute whose
+lens reads a source field the caller may not read is refused with an
+`Ash.Error.Forbidden.ForbiddenField` naming the facade attribute: answered, a
+filter on a withheld value comes back empty, or, for `is_nil/1` over a value
+redacted to nil, with every row, and either reads as an answer. `Ash.read_one/2`
+and `Ash.first/3` run the same read and are refused the same way. With the
+grant, or with `authorize?: false`, they answer as before. Filters and sorts on a facade attribute whose
 lens reads a calculation or aggregate load that calculation on the source
 query first.
 

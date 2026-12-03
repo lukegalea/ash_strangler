@@ -39,9 +39,10 @@ defmodule AshStrangler.Translate do
   the node: a filter that cannot be translated must not be silently dropped,
   because that widens the result.
 
-  Filtering or sorting on a field the viewer may not read is the source's
-  decision, not this module's: the translated expression names the source
-  column, and the source's own secured-field check refuses it there.
+  Filtering or sorting on a field the viewer may not read is not this
+  module's decision: a facade read refuses it before translating
+  (`AshStrangler.Facade.Read`), and the translated expression names the
+  source column, so the source's own field policies see it there as well.
   """
 
   alias Ash.Query.Ref
