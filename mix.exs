@@ -59,7 +59,7 @@ defmodule AshStrangler.MixProject do
 
   defp deps do
     [
-      {:ash, ">= 3.37.2 and < 4.0.0"},
+      {:ash, ">= 3.39.0 and < 4.0.0"},
       {:spark, "~> 2.0"},
       # The observation store serialises envelope maps to jsonb columns.
       # Already a non-optional dependency of ash, so this adds nothing to a
