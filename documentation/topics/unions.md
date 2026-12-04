@@ -142,10 +142,12 @@ legacy :south do
 end
 ```
 
-The view reads an extension state first, from a column of the extension table (`status_state`,
-typed as the column it holds), then the `when:` guards over the twin's columns in order, then
-`:otherwise`. A row no write has put in an extension state reads what the same guards read as a
-`map` expression. An extension state needs the branch's `extension` block.
+The view tries the clauses in declared order, `:otherwise` last: an extension state reads a column
+of the extension table (`status_state`, typed as the column it holds), a `when:` guard the twin's
+columns. The compiler refuses an extension state declared below a `when:` guard, so the extension
+states are read first: a state written there outranks anything the legacy columns could imply. A
+row no write has put in an extension state reads what the same guards read as a `map` expression.
+An extension state needs the branch's `extension` block.
 
 At `:dual_write`, an insert through the branch and an update that changes the column write it back,
 and an update that leaves it alone writes nothing:

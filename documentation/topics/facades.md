@@ -191,6 +191,11 @@ The verifiers under `AshStrangler.Facade.Verifiers`:
 
 - the source is an Ash resource carrying the named read action, and every
   `from:` names something the source has (a `Lens.over/3` failure, named);
+- a `collapse` declares each value once, or as an `{:extension, _}` state
+  followed by a legacy-encoded clause, and no `{:extension, _}` state below a
+  `when:` guard: the rules `VerifyCollapseRepresentation` holds every
+  collapse to across its clauses. A write takes the first clause of a value,
+  so a later one would never take effect;
 - the facade declares **no field policy, no `secured_fields`, no
   `extra_grants`** and no create, update or destroy action of its own; every
   read action it declares is the facade manual read. A facade has no security

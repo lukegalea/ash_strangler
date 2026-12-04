@@ -20,6 +20,23 @@ defmodule AshStrangler.Verifiers.VerifyCollapseRepresentation do
     * `derived: true` — `when:` required (a derived state IS its guard), and
       `set:` forbidden (nothing was stored, so there is nothing to write back).
 
+  Across the clauses of one table:
+
+    * a value is declared once, or as an `{:extension, _}` state followed by a
+      legacy-encoded clause (a `when:` guard or `:otherwise`, with a `set:`).
+      A write takes the first clause of a value, so a later one would never
+      take effect; that pair reads the extension state for a row a write put
+      there, and the legacy clause for the rest. Values compare as text, as
+      the trigger compares them, so `:live` and `"live"` are one value.
+    * every `{:extension, _}` state comes before every `when:` guard. The read
+      tries the clauses in declared order, `:otherwise` last, and a state
+      written to the extension table outranks anything the legacy columns
+      could imply.
+
+  A union's legacy branch is held to all of it
+  (`AshStrangler.Verifiers.VerifyUnion`), and a facade's collapse to the rules
+  across clauses (`AshStrangler.Facade.Verifiers.VerifyCollapseClauses`).
+
   The `derived:` guard may be time-nondeterministic —
   `expr(expiry_date < fragment("CURRENT_DATE"))` — because it renders in the
   view's SELECT, not in a generated column.
@@ -59,23 +76,103 @@ defmodule AshStrangler.Verifiers.VerifyCollapseRepresentation do
   end
 
   @doc false
-  # One collapse's problems, each prefixed with its attribute. A union's legacy branch runs the
-  # same checks (`AshStrangler.Verifiers.VerifyUnion`); `holder` names what must declare the
-  # `extension` block an extension state lives in.
+  # One collapse's problems, each prefixed with its attribute: each state's answer, then the
+  # table's clauses as a whole. A union's legacy branch runs the same checks
+  # (`AshStrangler.Verifiers.VerifyUnion`); `holder` names what must declare the `extension` block
+  # an extension state lives in.
   def collapse_errors(entry, declared_extension?, holder \\ "the source") do
     entry.states
     |> Enum.flat_map(&state_errors(entry, &1, declared_extension?, holder))
-    |> Enum.map(fn message -> "collapse #{inspect(entry.attribute)}: " <> message end)
+    |> Enum.map(&prefixed(entry, &1))
+    |> Enum.concat(table_errors(entry))
+  end
+
+  @doc false
+  # The problems of a collapse's clauses as a whole, each prefixed with its attribute: a value
+  # declared twice, and an extension state declared below a `when:` guard. A facade's collapse is
+  # held to these (`AshStrangler.Facade.Verifiers.VerifyCollapseClauses`).
+  def table_errors(entry) do
+    entry.states
+    |> repeated_values()
+    |> Enum.concat(extension_below_guard(entry.states))
+    |> Enum.map(&prefixed(entry, &1))
   end
 
   @doc false
   # The state a `{:lossy, to: value}` write applies: the clause for `value` that has a `set:`,
-  # else the first clause for it, which the verifier then refuses. A value may answer twice on a
-  # union branch, as an extension state and as a legacy-encoded one, so the union's write
+  # else the first clause for it, which the verifier then refuses. A value may answer twice, as
+  # an extension state and as a legacy-encoded one, so a union's write
   # (`AshStrangler.Union.Info.collapse_write/3`) resolves `to:` here too.
   def lossy_target(states, to) do
     Enum.find(states, &(&1.value == to and &1.set not in [nil, []])) ||
       Enum.find(states, &(&1.value == to))
+  end
+
+  defp prefixed(entry, message), do: "collapse #{inspect(entry.attribute)}: " <> message
+
+  # A write takes the first clause of a value, so a later clause for it never takes effect. The
+  # one repeat that does is an extension state followed by a legacy-encoded clause, which reads
+  # the rows no write has put in the extension state. Values are compared as text, as the trigger
+  # compares them, so `:live` and `"live"` are one value.
+  defp repeated_values(states) do
+    states
+    |> Enum.group_by(&to_string(&1.value))
+    |> Enum.flat_map(fn
+      {_value, [_]} ->
+        []
+
+      {_value, [%{representation: {:extension, _}}, %{representation: nil, derived: false}]} ->
+        []
+
+      {_value, [first | later]} ->
+        [
+          "state #{inspect(first.value)} is declared as " <>
+            Enum.map_join([first | later], ", then ", &clause_kind/1) <>
+            ": a write takes the first, so the " <>
+            Enum.map_join(later, " and the ", &clause_name/1) <>
+            if(match?([_], later),
+              do: " clause never takes effect",
+              else: " clauses never take effect"
+            ) <>
+            ". A value is declared twice only as an extension state followed by a legacy-encoded clause"
+        ]
+    end)
+  end
+
+  defp clause_kind(%{representation: nil, derived: false}), do: "a legacy-encoded clause"
+  defp clause_kind(state), do: clause_name(state)
+
+  defp clause_name(%{derived: true}), do: "`derived:`"
+  defp clause_name(%{representation: {:extension, _}}), do: "`{:extension, _}`"
+  defp clause_name(%{representation: {:refuse, _}}), do: "`{:refuse, _}`"
+  defp clause_name(%{representation: {:lossy, _, _}}), do: "`{:lossy, _}`"
+  defp clause_name(_state), do: "legacy-encoded"
+
+  # The read tries the clauses in declared order (`AshStrangler.Lens`, and a union branch's view),
+  # so an extension state below a `when:` guard would be read after it: a row the guard holds for
+  # would read the guard's state, whatever state a write put in the extension table.
+  defp extension_below_guard(states) do
+    {problems, _guard} =
+      Enum.reduce(states, {[], nil}, fn
+        %{representation: {:extension, _}} = state, {problems, %{} = guard} ->
+          {[below_guard(state, guard) | problems], guard}
+
+        %{representation: nil, when: condition} = state, {problems, nil}
+        when condition not in [nil, :otherwise] ->
+          {problems, state}
+
+        _state, acc ->
+          acc
+      end)
+
+    Enum.reverse(problems)
+  end
+
+  defp below_guard(state, guard) do
+    "state #{inspect(state.value)} declares {:extension, _} below the `when:` guard of " <>
+      "#{inspect(guard.value)} -- the read tries the clauses in declared order, so a row that " <>
+      "guard holds for would read #{inspect(guard.value)} whatever the extension table holds; " <>
+      "declare the extension states first"
   end
 
   defp state_errors(entry, state, declared_extension?, holder) do

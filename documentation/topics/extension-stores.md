@@ -49,9 +49,11 @@ value the command supplied.
 A collapse state declared `representation: {:extension, :lifecycle_state}`
 adds `lifecycle_state` to the same extension table implicitly, typed by the
 collapse attribute. The forward CASE reads `ext."lifecycle_state" = 'value'`
-before any legacy guards. The backward trigger writes that extension column
-and holds the legacy columns: an update of a row sitting in the extension
-state must not drag its legacy flags to the fallback values.
+before any legacy guards: the state is declared before them, and
+`VerifyCollapseRepresentation` refuses one declared below a `when:` guard.
+The backward trigger writes that extension column and holds the legacy
+columns: an update of a row sitting in the extension state must not drag its
+legacy flags to the fallback values.
 
 ## Refusals
 

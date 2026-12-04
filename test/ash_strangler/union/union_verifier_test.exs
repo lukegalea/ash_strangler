@@ -577,7 +577,7 @@ defmodule AshStrangler.UnionVerifierTest do
         value = if after_line == live, do: ":live", else: ":reviewing"
 
         assert rejection(twice.(after_line, clause)) =~
-                 "collapse :stage declares #{value} as #{kinds}"
+                 "collapse :stage: state #{value} is declared as #{kinds}"
       end
 
       pair =
@@ -595,7 +595,20 @@ defmodule AshStrangler.UnionVerifierTest do
         )
 
       assert rejection(collapse_union(stage <> "\nextension [:note]")) =~
-               "collapse :stage declares :reviewing as `{:extension, _}`, then `{:refuse, _}`"
+               "collapse :stage: state :reviewing is declared as `{:extension, _}`, then `{:refuse, _}`"
+    end
+
+    test "an extension state declared below a when: guard" do
+      below = ~S"""
+      collapse :stage do
+        state :live, when: expr(processed == true), set: [verified: true]
+        state :reviewing, representation: {:extension, :stage_state}
+        state :drafting, when: :otherwise, set: [processed: false]
+      end
+      """
+
+      assert rejection(collapse_union(below <> "\nextension [:note]")) =~
+               "collapse :stage: state :reviewing declares {:extension, _} below the `when:` guard of :live"
     end
 
     test "a set column that forms the row's key" do

@@ -734,6 +734,36 @@ defmodule AshStrangler.Facade.VerifiersTest do
     end
   end
 
+  describe "a collapse" do
+    test "a value declared twice is refused, naming the clause that never takes effect" do
+      body = """
+      facade do
+        source AshStrangler.Test.Facades.Task
+
+        map :id, from: :id
+        map :title, from: :name
+
+        collapse :state do
+          hit_policy :first
+          state :finished, when: expr(status == :done), set: [status: :done]
+          state :finished, when: expr(status == :cancelled), set: [status: :cancelled]
+          state :new, when: :otherwise, set: [status: :open]
+        end
+
+        hide :org_id, because: "The probe has no tenants."
+        hide :estimate_minutes, because: "The probe does not show effort."
+        hide :internal_notes, because: "Not part of this vocabulary."
+        defer :legacy_ref
+      end
+      """
+
+      message = assert_rejected_by(AshStrangler.Facade.Verifiers.VerifyCollapseClauses, body)
+
+      assert message =~
+               "collapse :state: state :finished is declared as a legacy-encoded clause, then a legacy-encoded clause: a write takes the first, so the legacy-encoded clause never takes effect"
+    end
+  end
+
   # --- harness -----------------------------------------------------------------
 
   defp define(body, domain) do

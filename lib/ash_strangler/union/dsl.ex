@@ -176,11 +176,12 @@ defmodule AshStrangler.Union.Dsl do
 
   # The strangler's own `collapse` and its `state` clauses, the same entity a facade takes
   # (`AshStrangler.Dsl.mapping_entities/0`): one decision table, printed by the union's SQL.
-  # An `{:extension, :column}` state keeps its value in the extension table, read before any
-  # legacy guard; at `:dual_write` a write of the column carries each clause's `set:`. Narrowed
-  # to what a branch acts on, with its own text, so the cheat sheet says what a union does: no
-  # `read_only?`, `because:` or `hit_policy` (clauses are tried in order), no obligations or
-  # diagram, a refusal raises `BranchWriteRefused`, and a `set:` takes no `touch()`.
+  # An `{:extension, :column}` state keeps its value in the extension table, and is declared, so
+  # read, before any legacy guard; at `:dual_write` a write of the column carries each clause's
+  # `set:`. Narrowed to what a branch acts on, with its own text, so the cheat sheet says what a
+  # union does: no `read_only?`, `because:` or `hit_policy` (clauses are tried in order), no
+  # obligations or diagram, a refusal raises `BranchWriteRefused`, and a `set:` takes no
+  # `touch()`.
   @shared_collapse Enum.find(AshStrangler.Dsl.mapping_entities(), &(&1.name == :collapse))
   @shared_state hd(Keyword.fetch!(@shared_collapse.entities, :states))
 
@@ -206,9 +207,9 @@ defmodule AshStrangler.Union.Dsl do
           The answer for a state the legacy table cannot hold. One of:
 
             * `{:extension, :column}`: the value lives in `column` of the union's extension
-              table, added implicitly and typed as the collapsed column. It is read before any
-              legacy guard; a write stores it there and holds the legacy columns. No `when:` and
-              no `set:`.
+              table, added implicitly and typed as the collapsed column. Declared before every
+              `when:` guard, it is read before them; a write stores it there and holds the legacy
+              columns. No `when:` and no `set:`.
 
             * `{:refuse, reason: "..."}`: a write of the state raises `BranchWriteRefused` with
               the reason. Never read; no `when:` and no `set:`.
@@ -234,14 +235,15 @@ defmodule AshStrangler.Union.Dsl do
       A column read from the twin's columns through a decision table, and written back through
       it at `:dual_write`: the `state` clauses of a `strangler.source` collapse.
 
-      The view reads each `{:extension, column}` state first, from the extension table (the
-      branch needs an `extension` block), then the `when:` guards in declared order, then
-      `:otherwise`. A write of the column, through an insert naming the branch or an update
-      that changes it, stores an extension state in the extension table and holds the legacy
-      columns; a legacy-encoded state writes its `set:` and clears the extension state. A
-      refused, `derived:` or unanswered value, and an update to NULL, raise
-      `BranchWriteRefused`. An insert that leaves the column out writes the `insert_through`
-      constants, else the `:otherwise` clause's `set:`.
+      The view tries the clauses in declared order, `:otherwise` last. Each `{:extension, column}`
+      state reads the extension table (the branch needs an `extension` block) and is declared
+      before every `when:` guard, so it is read first; then the guards over the twin's columns.
+      A write of the column, through an insert naming the branch or an update that changes it,
+      stores an extension state in the extension table and holds the legacy columns; a
+      legacy-encoded state writes its `set:` and clears the extension state. A refused,
+      `derived:` or unanswered value, and an update to NULL, raise `BranchWriteRefused`. An
+      insert that leaves the column out writes the `insert_through` constants, else the
+      `:otherwise` clause's `set:`.
       """,
       examples: [
         """
