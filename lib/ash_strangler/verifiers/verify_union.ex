@@ -10,9 +10,13 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
     * column, branch and key names are unique, and no column is named like the
       key or `__branch`;
     * a branch's twin is a twin, and everything a branch reads is a column of it;
+    * a `collapse` passes the representation rules of a `strangler.source` collapse, with its
+      extension states only beside the branch's `extension` block, its guards and `set:` over the
+      twin's columns, and its state columns apart from the declared ones;
     * a branch has exactly one `key`, a supported strategy over twin columns,
       and answers every column exactly once (`map`, `constant` or `unmapped`);
-    * on a `:dual_write` branch no two columns map from one legacy column;
+    * on a `:dual_write` branch no two columns map from one legacy column, and no legacy column a
+      `collapse` writes has another writer;
     * two branches share a key namespace (their ids could collide) only when
       each names the other in `shares_key_with`; a declaration names another
       legacy branch of the union whose key is in the same namespace.
@@ -22,7 +26,8 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
 
   use Spark.Dsl.Verifier
 
-  alias AshStrangler.{Expr, Twin}
+  alias AshStrangler.{Collapse, Expr, Twin}
+  alias AshStrangler.Verifiers.VerifyCollapseRepresentation
 
   alias AshStrangler.Union.{
     Constant,
@@ -114,6 +119,7 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
       Enum.map(
         key_problems(branch, key) ++
           mapping_problems(branch, columns) ++
+          collapse_problems(branch, columns) ++
           write_rule_problems(branch, columns) ++
           insert_through_problems(branch, columns, key) ++
           shared_source_problems(branch) ++ definer_problems(branch, definer?),
@@ -154,6 +160,7 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
         %MapEntry{attribute: a} -> [a]
         %Constant{attribute: a} -> [a]
         %TenantKey{attribute: a} -> [a]
+        %Collapse{attribute: a} -> [a]
         %Unmapped{attributes: as} -> as
         %Extension{attributes: as} -> as
       end)
@@ -168,6 +175,19 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
 
         %TenantKey{} = key ->
           missing(branch.twin, TenantKey.columns(key), "tenant_of")
+
+        %Collapse{attribute: a, states: states} ->
+          missing(
+            branch.twin,
+            for(
+              %{when: guard} <- states,
+              guard not in [nil, :otherwise],
+              {[], c} <- Expr.refs(guard),
+              uniq: true,
+              do: c
+            ),
+            "collapse #{inspect(a)}"
+          )
 
         _ ->
           []
@@ -189,6 +209,168 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
       dups(answered, "mapping for column"),
       reads
     ])
+  end
+
+  # A collapse is checked as a `strangler.source` collapse is, with the branch as the holder of
+  # the extension block; it writes only twin columns and never a key column (the legacy table
+  # allocates the key, and the trigger finds the row by it), takes no `touch()` (a union write has
+  # no timestamp-preserving node), and keeps its extension states in columns of its own.
+  defp collapse_problems(branch, columns) do
+    declared_extension? = Enum.any?(branch.mappings, &is_struct(&1, Extension))
+    collapses = Info.collapses(branch)
+    attrs = Twin.columns(branch.twin)
+    key_sources = Enum.flat_map(branch.keys, &List.wrap(&1.from))
+
+    states_held =
+      for {column, attributes} <-
+            branch
+            |> Info.extension_state_columns()
+            |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)),
+          problem <- [
+            if(column in columns,
+              do:
+                "collapse #{inspect(hd(attributes))} keeps its extension states in #{inspect(column)}, which is a declared column"
+            ),
+            if(match?([_, _ | _], attributes),
+              do:
+                "collapses #{Enum.map_join(attributes, ", ", &inspect/1)} all keep extension states in #{inspect(column)}"
+            )
+          ],
+          problem != nil,
+          do: problem
+
+    List.flatten([
+      for(
+        c <- collapses,
+        do: VerifyCollapseRepresentation.collapse_errors(c, declared_extension?, "the branch")
+      ),
+      for(
+        %Collapse{attribute: a, states: states} <- collapses,
+        %{set: set, value: value} <- states,
+        {column, set_value} <- set || [],
+        problem <- [
+          if(column not in attrs,
+            do:
+              "collapse #{inspect(a)} writes #{inspect(column)}, which #{inspect(branch.twin)} does not have"
+          ),
+          if(column in key_sources,
+            do:
+              "collapse #{inspect(a)}: state #{inspect(value)} sets #{inspect(column)}, which forms the row's key: the legacy table allocates the key itself"
+          ),
+          if(AshStrangler.Dsl.Combinators.touch?(set_value),
+            do:
+              "collapse #{inspect(a)}: state #{inspect(value)} sets #{inspect(column)} to `touch()`, which a union branch does not write"
+          )
+        ],
+        problem != nil,
+        uniq: true,
+        do: problem
+      ),
+      Enum.map(collapses, &repeated_values/1),
+      Enum.map(collapses, &repeated_otherwise/1),
+      unfilled_on_insert(branch, collapses),
+      unreadable_on_insert(branch, collapses),
+      states_held
+    ])
+  end
+
+  # The read's ELSE and an insert's held columns take the first `:otherwise` clause, so no row
+  # ever reads a later one.
+  defp repeated_otherwise(%Collapse{attribute: a, states: states}) do
+    case for(%{when: :otherwise, value: value} <- states, do: value) do
+      [_, _ | _] = values ->
+        [
+          "collapse #{inspect(a)} declares more than one `:otherwise` clause: " <>
+            Enum.map_join(values, ", ", &inspect/1) <> ". The view reads only the first"
+        ]
+
+      _ ->
+        []
+    end
+  end
+
+  # A write takes the first clause of a value, so a later clause for it never takes effect. The
+  # one repeat that does is an extension state followed by a legacy-encoded clause, which reads
+  # the legacy rows no write has put in the extension state. Values are compared as text, as the
+  # trigger compares them, so `:live` and `"live"` are one value.
+  defp repeated_values(%Collapse{attribute: a, states: states}) do
+    states
+    |> Enum.group_by(&to_string(&1.value))
+    |> Enum.flat_map(fn
+      {_value, [_]} ->
+        []
+
+      {_value, [%{representation: {:extension, _}}, %{representation: nil, derived: false}]} ->
+        []
+
+      {_value, [first | later]} ->
+        [
+          "collapse #{inspect(a)} declares #{inspect(first.value)} as " <>
+            Enum.map_join([first | later], ", then ", &clause_kind/1) <>
+            ": a write takes the first, so the " <>
+            Enum.map_join(later, " and the ", &clause_kind/1) <>
+            if(match?([_], later),
+              do: " clause never takes effect",
+              else: " clauses never take effect"
+            ) <>
+            ". A value is declared twice only as an extension state followed by a legacy-encoded clause"
+        ]
+    end)
+  end
+
+  defp clause_kind(%{derived: true}), do: "`derived:`"
+  defp clause_kind(%{representation: {:extension, _}}), do: "`{:extension, _}`"
+  defp clause_kind(%{representation: {:refuse, _}}), do: "`{:refuse, _}`"
+  defp clause_kind(%{representation: {:lossy, _, _}}), do: "`{:lossy, _}`"
+  defp clause_kind(_state), do: "a legacy-encoded clause"
+
+  # An insert through the branch writes every legacy column a collapse it writes touches; where
+  # the written state holds one, the value is `insert_through`'s constant, else the `:otherwise`
+  # clause's. With neither, the column would be written NULL over its own default.
+  defp unfilled_on_insert(branch, collapses) do
+    case Info.insert_through(branch) do
+      nil ->
+        []
+
+      it ->
+        skipped = Info.not_written_back(branch)
+
+        for %Collapse{attribute: a, states: states} = collapse <- collapses,
+            a not in skipped,
+            it.columns == [] or a in it.columns,
+            fallback <- [Enum.find(states, &(&1.when == :otherwise))],
+            column <- Info.collapse_columns(collapse),
+            not Keyword.has_key?(it.set, column),
+            not Keyword.has_key?((fallback && fallback.set) || [], column),
+            do:
+              "collapse #{inspect(a)}: an insert through the branch writes #{inspect(column)}, and neither " <>
+                "`insert_through`'s `set:` nor the `:otherwise` state's `set:` gives it a value: " <>
+                "name it in one of them (`#{column}: nil` for NULL)"
+    end
+  end
+
+  # An insert prints the `set:` values of every collapse it writes into its `VALUES`, where there
+  # is no stored row: a column that a value reads would fail every insert through the branch.
+  defp unreadable_on_insert(branch, collapses) do
+    case Info.insert_through(branch) do
+      nil ->
+        []
+
+      it ->
+        skipped = Info.not_written_back(branch)
+
+        for %Collapse{attribute: a, states: states} <- collapses,
+            a not in skipped,
+            it.columns == [] or a in it.columns,
+            %{set: set, value: value} <- states,
+            {column, set_value} <- set || [],
+            refs = for({_path, ref} <- Expr.refs(set_value), uniq: true, do: ref),
+            refs != [],
+            do:
+              "collapse #{inspect(a)}: state #{inspect(value)} sets #{inspect(column)} to an expression " <>
+                "that reads #{Enum.map_join(refs, ", ", &inspect/1)}, and an insert through the branch " <>
+                "has no stored row to read"
+    end
   end
 
   defp write_rule_problems(branch, columns) do
@@ -302,6 +484,9 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
       source in set_columns ->
         "`insert_through` names #{inspect(a)}, which `set:` gives a constant on every insert"
 
+      Enum.any?(Info.collapses(branch), &(&1.attribute == a)) ->
+        []
+
       is_nil(source) ->
         "`insert_through` names #{inspect(a)}, which has no legacy column to write"
 
@@ -405,25 +590,58 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
 
   defp definer_problems(_branch, false), do: []
 
-  # A dual-write update SETs each legacy column once; two columns mapped from one cannot both be written.
+  # A dual-write update SETs each legacy column once; two columns mapped from one cannot both be
+  # written. A legacy column a `collapse` writes has no other writer.
   defp shared_source_problems(%{phase: :dual_write, mappings: mappings} = branch) do
     not_written = Info.not_written_back(branch)
 
-    mappings
-    |> Enum.filter(
-      &(is_struct(&1, MapEntry) and is_atom(&1.from) and &1.attribute not in not_written)
-    )
-    |> Enum.group_by(& &1.from, & &1.attribute)
-    |> Enum.flat_map(fn
-      {from, [_, _ | _] = attributes} ->
-        [
-          "columns #{Enum.map_join(attributes, ", ", &inspect/1)} are all mapped from #{inspect(from)}, " <>
-            "which a :dual_write update cannot set twice: map all but one with `from: expr(#{from})`"
-        ]
+    shared =
+      mappings
+      |> Enum.filter(
+        &(is_struct(&1, MapEntry) and is_atom(&1.from) and &1.attribute not in not_written)
+      )
+      |> Enum.group_by(& &1.from, & &1.attribute)
+      |> Enum.flat_map(fn
+        {from, [_, _ | _] = attributes} ->
+          [
+            "columns #{Enum.map_join(attributes, ", ", &inspect/1)} are all mapped from #{inspect(from)}, " <>
+              "which a :dual_write update cannot set twice: map all but one with `from: expr(#{from})`"
+          ]
 
-      _ ->
-        []
-    end)
+        _ ->
+          []
+      end)
+
+    collapse_writers =
+      for c <- Info.collapses(branch),
+          c.attribute not in not_written,
+          column <- Info.collapse_columns(c),
+          do: {column, c.attribute}
+
+    # A plain `map` the trigger writes: an atom `from`, or an expression that is a bare reference.
+    collapse_shared =
+      for {column, collapse} <- collapse_writers,
+          %MapEntry{attribute: a} <- mappings,
+          a not in not_written,
+          mapping_source(branch, a) == column,
+          do:
+            "collapse #{inspect(collapse)} writes #{inspect(column)}, which column #{inspect(a)} is also mapped from"
+
+    two_collapses =
+      collapse_writers
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Enum.flat_map(fn
+        {column, [_, _ | _] = collapses} ->
+          [
+            "collapses #{Enum.map_join(collapses, ", ", &inspect/1)} all write #{inspect(column)}, " <>
+              "which a :dual_write write cannot set twice"
+          ]
+
+        _ ->
+          []
+      end)
+
+    shared ++ collapse_shared ++ two_collapses
   end
 
   defp shared_source_problems(_branch), do: []

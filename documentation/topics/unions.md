@@ -120,6 +120,67 @@ which a write cannot address. It reads the view, so it measures the branches sti
 Tenant inversion needs nothing more: each branch's arm comes from its own `tenant_of` kind, so
 a tenant id of one kind yields only the arms of the branches whose tenant is that kind.
 
+## A state the legacy table cannot hold
+
+A host's state machine often runs over a column the legacy table encodes in a few flags: a visit is
+`booked`, `seen` or `cancelled` from `seen_at` and `cancelled_at`, while the host also has a
+`triaged` the legacy table has no encoding for. A `map` expression reads the flags, but it cannot
+be written, and it cannot read the extension table. A `collapse` is the same decision table a
+`strangler.source` takes (`documentation/topics/state-machines-over-collapse.md`), on the branch:
+
+```elixir
+legacy :south do
+  ...
+  extension [:notes]
+
+  collapse :status do
+    state :triaged, representation: {:extension, :status_state}
+    state :cancelled, when: expr(not is_nil(cancelled_at)), derived: true
+    state :seen, when: expr(not is_nil(seen_at)), set: [seen_at: expr(now())]
+    state :booked, when: :otherwise, set: [seen_at: nil]
+  end
+end
+```
+
+The view reads an extension state first, from a column of the extension table (`status_state`,
+typed as the column it holds), then the `when:` guards over the twin's columns in order, then
+`:otherwise`. A row no write has put in an extension state reads what the same guards read as a
+`map` expression. An extension state needs the branch's `extension` block.
+
+At `:dual_write`, an insert through the branch and an update that changes the column write it back,
+and an update that leaves it alone writes nothing:
+
+- an extension state is stored in the extension table, and the legacy columns are held: an update
+  keeps their stored values, and an insert takes the branch's `insert_through` constants, else
+  the `:otherwise` clause's `set:`;
+- a legacy-encoded state writes its `set:` columns, over any `insert_through` constant, holds the
+  ones it leaves out as an extension state does, and clears the extension state, which is
+  storage, not history. A write is not re-checked: the row reads back whatever the guards give
+  over the stored columns, as for a shared-row collapse, so a clause's `set:` should name every
+  column its own guard reads;
+- a `{:refuse, reason: ...}` state, a `derived:` state, a value no state answers and an update
+  to NULL are refused with `BranchWriteRefused`, so a write never falls through to the
+  fallback's `set:`; a `{:lossy, to:, loss:}` state writes the `set:` of its `to:` state's
+  clause that has one.
+
+An insert that leaves the column NULL does not supply it: the legacy row takes the
+`insert_through` constants, else the `:otherwise` clause's `set:`, and no extension state is
+stored. The compiler refuses an `insert_through` that leaves a legacy column the collapse touches
+with neither: name it in one of them (`seen_at: nil` for NULL).
+
+A value may be declared twice only as an extension state followed by a legacy-encoded clause (a
+`when:` guard or `:otherwise`, with a `set:`): the read takes the extension state first, and a
+write takes the extension state. The compiler refuses any other repeat, whose later clause would
+never take effect. Values are compared as text, as the trigger compares them, so `:live` and
+`"live"` are one value. An update never assigns a legacy column every clause that takes a write
+holds. On a `:dual_write` branch the compiler refuses a legacy column that a `collapse` writes and
+another mapping writes too. On any branch it refuses a `touch()` in a `set:`, and a `set:` column
+that forms the row's key: the legacy table allocates the key, and the trigger finds the row by it.
+Where an insert through the branch writes the collapse, it also refuses a `set:` value that reads a
+column, as `expr(seen_at || now())` does: an insert has no stored row to read. A collapse declares
+at most one `:otherwise` clause.
+`lens_kinds/2` reports the column as an `:expression`.
+
 ## What is generated
 
 In order: the owned table (`"<view>_owned"` unless `owned` names one), a key
@@ -151,10 +212,11 @@ use the legacy index" below.
 
 Insert lands in the owned branch by default, and the trigger returns the row it
 stored, so `RETURNING` carries the key and every default. In `:dual_write`, an
-update writes the columns the branch renames (`map :x, from: :column`) and
-refuses a changed column that has no legacy column behind it (an expression, a
-constant or an unmapped column), and one read from a legacy column that forms the
-key. Each value is cast to the legacy column's own type. Only a column whose value differs from the
+update writes the columns the branch renames (`map :x, from: :column`) and its
+`collapse` columns (see above), and refuses a changed column that has no legacy
+column behind it (an expression, a constant or an unmapped column), and one read
+from a legacy column that forms the key. Each value is cast to the legacy column's
+own type. Only a column whose value differs from the
 view row the statement scanned is assigned (`col = CASE WHEN NEW.x IS DISTINCT FROM OLD.x THEN ... ELSE col END`),
 so a legacy commit that lands between the scan and the trigger is kept for every column the statement did not
 change; an extension upsert likewise overwrites only its changed columns. Writing a column back to the value it
@@ -168,7 +230,8 @@ the branch is at `:dual_write` and declares `insert_through`. Naming the branch
 is the host's per-row choice; nothing else changes. The legacy table allocates
 its own key (whatever default its schema carries — the route writes no key
 column), the trigger inserts the legacy row with the branch's plain `map`
-columns and the `set:` constants, upserts `extension` columns into the extension
+columns, its `collapse` columns and the `set:` constants, upserts `extension`
+columns into the extension
 table under the key the new row derives, and returns the view row of that key:
 `RETURNING` carries the key and every default, with `__branch` naming the legacy
 branch. A supplied value for a column the insert cannot write — an expression, a

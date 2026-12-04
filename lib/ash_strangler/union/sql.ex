@@ -22,6 +22,7 @@ defmodule AshStrangler.Union.Sql do
   `AshStrangler.Error.BranchWriteRefused`.
   """
 
+  alias AshStrangler.Collapse
   alias AshStrangler.Sql.{Additive, Extension, Printer, View}
   alias AshStrangler.Twin
   alias AshStrangler.Union.{Constant, Info, InsertThrough, TenantKey, Unmapped}
@@ -162,16 +163,10 @@ defmodule AshStrangler.Union.Sql do
       Additive.add_columns(
         :"strangler_#{Info.view(union)}_extension_table",
         Info.extension_table(union),
-        union
-        |> Info.live_branches()
-        |> Enum.flat_map(&Info.extension_columns/1)
-        |> Enum.uniq()
-        |> Enum.map(fn name ->
-          column = Enum.find(Info.columns(union), &(&1.name == name))
-
+        Enum.map(extension_table_columns(union), fn {name, type} ->
           %{
             name: to_string(name),
-            definition: Extension.column_definition(name, column.type),
+            definition: Extension.column_definition(name, type),
             not_null_no_default?: false
           }
         end)
@@ -179,6 +174,22 @@ defmodule AshStrangler.Union.Sql do
     else
       []
     end
+  end
+
+  # The extension table's columns, `{name, type}`: each live branch's extension columns, typed as
+  # the union declares them, then its collapses' state columns, typed as the collapsed column.
+  defp extension_table_columns(union) do
+    types = Map.new(Info.columns(union), &{&1.name, &1.type})
+
+    union
+    |> Info.live_branches()
+    |> Enum.flat_map(fn b ->
+      Enum.map(Info.extension_columns(b), &{&1, types[&1]}) ++
+        Enum.map(Info.extension_state_columns(b), fn {column, attribute} ->
+          {column, types[attribute]}
+        end)
+    end)
+    |> Enum.uniq_by(&elem(&1, 0))
   end
 
   defp owned_table(union) do
@@ -217,13 +228,8 @@ defmodule AshStrangler.Union.Sql do
   def extension_table(union) do
     if Info.extension?(union) do
       columns =
-        union
-        |> Info.live_branches()
-        |> Enum.flat_map(&Info.extension_columns/1)
-        |> Enum.uniq()
-        |> Enum.map(fn name ->
-          column = Enum.find(Info.columns(union), &(&1.name == name))
-          Extension.column_definition(name, column.type)
+        Enum.map(extension_table_columns(union), fn {name, type} ->
+          Extension.column_definition(name, type)
         end)
 
       table = Info.extension_table(union)
@@ -300,7 +306,8 @@ defmodule AshStrangler.Union.Sql do
   end
 
   defp legacy_select(union, branch) do
-    extended? = Info.extension_columns(branch) != []
+    extended? =
+      Info.extension_columns(branch) != [] or Info.extension_state_columns(branch) != []
 
     # A joined extension table has a key column of its own: qualify the twin's columns.
     frame =
@@ -355,6 +362,9 @@ defmodule AshStrangler.Union.Sql do
 
       %TenantKey{attribute: ^column} = key ->
         tenant_sql(key, frame)
+
+      %Collapse{attribute: ^column} = collapse ->
+        collapse_read_sql(collapse, frame)
 
       %ExtensionEntry{attributes: attributes} ->
         if column in attributes, do: "strangler_ext.#{q(column)}"
@@ -601,25 +611,42 @@ defmodule AshStrangler.Union.Sql do
           (it.columns == [] or c.name in it.columns)
       end)
 
-    writable_names = Enum.map(writable, & &1.name)
+    # The collapses it writes, on the terms of a plain column. A legacy column a collapse touches
+    # takes the written state's `set:`, and a `set:` constant only where that state holds it.
+    collapses =
+      Enum.filter(Info.collapses(b), fn c ->
+        c.attribute not in skipped and (it.columns == [] or c.attribute in it.columns)
+      end)
+
+    collapse_writes =
+      for c <- collapses,
+          column <- Info.collapse_columns(c),
+          do: {column, collapse_insert_sql(b, c, column, Keyword.fetch(it.set, column))}
+
+    constants =
+      Enum.reject(it.set, fn {column, _} -> List.keymember?(collapse_writes, column, 0) end)
+
+    written = Enum.map(writable, & &1.name) ++ Enum.map(collapses, & &1.attribute)
 
     guards =
       "    IF NEW.#{q(canonical_key)} IS NOT NULL THEN\n      " <>
         refusal(b, :insert, "the key column #{canonical_key} is allocated by the legacy table") <>
         "\n    END IF;\n" <>
         Enum.map_join(Info.columns(union), "", fn c ->
-          if c.name in extension or c.name in writable_names,
+          if c.name in extension or c.name in written,
             do: "",
             else: insert_guard(b, c, kinds, skipped, key_sources, set_columns)
-        end)
+        end) <> Enum.map_join(collapses, "", &collapse_guards(b, :insert, &1))
 
     insert_columns =
       Enum.map(writable, &frame.({[], source_attr(b, &1.name)})) ++
-        Enum.map(it.set, fn {column, _} -> frame.({[], column}) end)
+        Enum.map(constants, fn {column, _} -> frame.({[], column}) end) ++
+        Enum.map(collapse_writes, fn {column, _} -> frame.({[], column}) end)
 
     insert_values =
       Enum.map(writable, &"CAST(NEW.#{q(&1.name)} AS #{legacy_type(b, &1.name)})") ++
-        Enum.map(it.set, fn {_, value} -> Printer.literal(value) end)
+        Enum.map(constants, fn {_, value} -> Printer.literal(value) end) ++
+        Enum.map(collapse_writes, fn {_, sql} -> sql end)
 
     insert =
       if insert_columns == [] do
@@ -635,7 +662,7 @@ defmodule AshStrangler.Union.Sql do
     "  IF NEW.\"__branch\" = #{Printer.literal(to_string(b.name))} THEN\n" <>
       guards <>
       "    #{insert} #{returning}" <>
-      extension_upsert_on_insert(union, extension, key_sql) <>
+      extension_upsert_on_insert(union, extension, collapses, key_sql) <>
       "    SELECT * INTO NEW FROM #{Info.view_name(union)} WHERE #{q(canonical_key)} = #{key_sql};\n" <>
       "    IF NOT FOUND THEN RAISE EXCEPTION 'row % is not in #{Info.view(union)} after the insert', #{key_sql}; END IF;\n" <>
       "    RETURN NEW;\n" <>
@@ -661,20 +688,28 @@ defmodule AshStrangler.Union.Sql do
     "    IF NEW.#{q(c.name)} IS NOT NULL THEN\n      #{refusal(b, :insert, reason)}\n    END IF;\n"
   end
 
-  # A supplied extension column lands in the extension table under the new key;
-  # nothing supplied, no row.
-  defp extension_upsert_on_insert(_union, [], _key_sql), do: ""
+  # A supplied extension column lands in the extension table under the new key, and so does a
+  # collapse's extension state; nothing supplied, no row.
+  defp extension_upsert_on_insert(union, extension, collapses, key_sql) do
+    states = for c <- collapses, state <- extension_state_writes(c), do: state
 
-  defp extension_upsert_on_insert(union, extension, key_sql) do
-    key = q(Info.key(union))
-    supplied = Enum.map_join(extension, " OR ", &"NEW.#{q(&1)} IS NOT NULL")
-    names = Enum.map_join(extension, ", ", &q/1)
-    values = Enum.map_join(extension, ", ", &"NEW.#{q(&1)}")
-    sets = Enum.map_join(extension, ", ", &"#{q(&1)} = EXCLUDED.#{q(&1)}")
+    if extension == [] and states == [] do
+      ""
+    else
+      key = q(Info.key(union))
 
-    "    IF #{supplied} THEN\n" <>
-      "      INSERT INTO #{Info.extension_table(union)} (#{key}, #{names}) VALUES (#{key_sql}, #{values})\n" <>
-      "        ON CONFLICT (#{key}) DO UPDATE SET #{sets};\n    END IF;\n"
+      supplied =
+        Enum.map(extension, &"NEW.#{q(&1)} IS NOT NULL") ++
+          Enum.map(states, fn {_, sql} -> "(#{sql}) IS NOT NULL" end)
+
+      names = Enum.map(extension, &q/1) ++ Enum.map(states, fn {column, _} -> q(column) end)
+      values = Enum.map(extension, &"NEW.#{q(&1)}") ++ Enum.map(states, fn {_, sql} -> sql end)
+      sets = Enum.map_join(names, ", ", &"#{&1} = EXCLUDED.#{&1}")
+
+      "    IF #{Enum.join(supplied, " OR ")} THEN\n" <>
+        "      INSERT INTO #{Info.extension_table(union)} (#{key}, #{Enum.join(names, ", ")}) VALUES (#{key_sql}, #{Enum.join(values, ", ")})\n" <>
+        "        ON CONFLICT (#{key}) DO UPDATE SET #{sets};\n    END IF;\n"
+    end
   end
 
   # The plpgsql variables an insert route reads the allocated key columns into,
@@ -706,11 +741,13 @@ defmodule AshStrangler.Union.Sql do
 
     skipped = Info.not_written_back(b)
     extension = Info.extension_columns(b)
+    collapse_names = Enum.map(Info.collapses(b), & &1.attribute)
+    collapses = Enum.reject(Info.collapses(b), &(&1.attribute in skipped))
 
     {writable, read_only} =
       union
       |> Info.columns()
-      |> Enum.reject(&(&1.name in skipped or &1.name in extension))
+      |> Enum.reject(&(&1.name in skipped or &1.name in extension or &1.name in collapse_names))
       |> Enum.split_with(fn c ->
         kinds[c.name] == :column and simple?(b, c.name) and
           source_attr(b, c.name) not in key_sources
@@ -725,57 +762,228 @@ defmodule AshStrangler.Union.Sql do
 
         "    IF NEW.#{q(c.name)} IS DISTINCT FROM OLD.#{q(c.name)} THEN\n      " <>
           refusal(b, :update, reason) <> "\n    END IF;\n"
-      end)
+      end) <> Enum.map_join(collapses, "", &collapse_guards(b, :update, &1))
+
+    sets =
+      Enum.map(writable, fn c ->
+        column = frame.({[], source_attr(b, c.name)})
+
+        # Only a column this write changed is assigned. The trigger's NEW and OLD are both
+        # the view scan, so a column the statement left alone carries a value that may
+        # predate a concurrent commit to the legacy row; assigning it back would revert
+        # that commit.
+        "#{column} = CASE WHEN NEW.#{q(c.name)} IS DISTINCT FROM OLD.#{q(c.name)} " <>
+          "THEN CAST(NEW.#{q(c.name)} AS #{legacy_type(b, c.name)}) ELSE #{column} END"
+      end) ++
+        for(
+          c <- collapses,
+          column <- Info.collapse_columns(c),
+          sql = collapse_update_sql(b, c, column, frame.({[], column})),
+          sql != nil,
+          do: sql
+        )
 
     write =
-      if writable == [] do
+      if sets == [] do
         ""
       else
-        sets =
-          Enum.map_join(
-            writable,
-            ", ",
-            fn c ->
-              column = frame.({[], source_attr(b, c.name)})
-
-              # Only a column this write changed is assigned. The trigger's NEW and OLD are both
-              # the view scan, so a column the statement left alone carries a value that may
-              # predate a concurrent commit to the legacy row; assigning it back would revert
-              # that commit.
-              "#{column} = CASE WHEN NEW.#{q(c.name)} IS DISTINCT FROM OLD.#{q(c.name)} " <>
-                "THEN CAST(NEW.#{q(c.name)} AS #{legacy_type(b, c.name)}) ELSE #{column} END"
-            end
-          )
-
-        "    UPDATE #{Twin.sql_relation(b.twin)} SET #{sets} WHERE #{legacy_match(union, b)};\n" <>
+        "    UPDATE #{Twin.sql_relation(b.twin)} SET #{Enum.join(sets, ", ")} WHERE #{legacy_match(union, b)};\n" <>
           "    IF NOT FOUND THEN RAISE EXCEPTION 'row % no longer exists in #{Twin.relation(b.twin)}', OLD.#{q(Info.key(union))}; END IF;\n"
       end
 
-    guards <> write <> extension_upsert(union, b, extension)
+    guards <> write <> extension_upsert(union, extension, collapses)
   end
 
-  # Changed extension columns are upserted; the legacy table is not written for them.
-  defp extension_upsert(_union, _b, []), do: ""
+  # Changed extension columns are upserted, and so is a collapse's state column when the
+  # collapsed column changed; the legacy table is not written for them.
+  defp extension_upsert(union, extension, collapses) do
+    # Each column, the value an insert of the row stores, and when this write changed it.
+    columns =
+      Enum.map(extension, &{q(&1), "NEW.#{q(&1)}", changed_sql(&1)}) ++
+        for c <- collapses, {column, sql} <- extension_state_writes(c) do
+          changed = changed_sql(c.attribute)
+          {q(column), "CASE WHEN #{changed} THEN #{sql} END", changed}
+        end
 
-  defp extension_upsert(union, _b, extension) do
-    key = q(Info.key(union))
-    names = Enum.map_join(extension, ", ", &q/1)
-    values = Enum.map_join(extension, ", ", &"NEW.#{q(&1)}")
-    # Likewise only a changed extension column is overwritten, so two writers of different
-    # extension columns do not revert each other.
-    sets =
-      Enum.map_join(
-        extension,
-        ", ",
-        &"#{q(&1)} = CASE WHEN NEW.#{q(&1)} IS DISTINCT FROM OLD.#{q(&1)} THEN EXCLUDED.#{q(&1)} ELSE #{Info.extension_table(union)}.#{q(&1)} END"
-      )
+    if columns == [] do
+      ""
+    else
+      key = q(Info.key(union))
+      table = Info.extension_table(union)
+      names = Enum.map_join(columns, ", ", &elem(&1, 0))
+      values = Enum.map_join(columns, ", ", &elem(&1, 1))
+      # Likewise only a changed extension column is overwritten, so two writers of different
+      # extension columns do not revert each other.
+      sets =
+        Enum.map_join(columns, ", ", fn {name, _, changed} ->
+          "#{name} = CASE WHEN #{changed} THEN EXCLUDED.#{name} ELSE #{table}.#{name} END"
+        end)
 
-    changed = Enum.map_join(extension, " OR ", &"NEW.#{q(&1)} IS DISTINCT FROM OLD.#{q(&1)}")
+      changed = columns |> Enum.map(&elem(&1, 2)) |> Enum.uniq() |> Enum.join(" OR ")
 
-    "    IF #{changed} THEN\n" <>
-      "      INSERT INTO #{Info.extension_table(union)} (#{key}, #{names}) VALUES (OLD.#{key}, #{values})\n" <>
-      "        ON CONFLICT (#{key}) DO UPDATE SET #{sets};\n    END IF;\n"
+      "    IF #{changed} THEN\n" <>
+        "      INSERT INTO #{table} (#{key}, #{names}) VALUES (OLD.#{key}, #{values})\n" <>
+        "        ON CONFLICT (#{key}) DO UPDATE SET #{sets};\n    END IF;\n"
+    end
   end
+
+  # --- columns read and written through a collapse -------------------------------
+
+  # The forward CASE: the extension states first, wherever each is declared, because a state
+  # written there outranks anything the legacy columns could imply; then the `when:` guards over
+  # the twin's columns in declared order, `derived:` ones included; then `:otherwise`. The
+  # shared-row read does not do this yet: `collapse_forward/1` in `AshStrangler.Lens` reads its
+  # arms in declared order, so there an extension state declared below a guard is read after it.
+  # A refused or lossy state is never read.
+  defp collapse_read_sql(%Collapse{states: states}, frame) do
+    extension_arms =
+      for %{representation: {:extension, column}, value: value} <- states,
+          do:
+            " WHEN strangler_ext.#{q(column)} = #{state_literal(value)} THEN #{state_literal(value)}"
+
+    guard_arms =
+      for %{representation: nil, when: guard, value: value} <- states,
+          guard not in [nil, :otherwise],
+          do: " WHEN #{Printer.to_sql(guard, ref: frame)} THEN #{state_literal(value)}"
+
+    fallback =
+      case Enum.find(states, &(&1.when == :otherwise)) do
+        nil -> "NULL"
+        state -> state_literal(state.value)
+      end
+
+    "(CASE#{Enum.join(extension_arms ++ guard_arms)} ELSE #{fallback} END)"
+  end
+
+  # A write is refused before anything is stored when its value is one no clause may write: a
+  # `{:refuse, _}` state, with its reason; a `derived:` state; or a value no state answers, which
+  # never falls through to the fallback's `set:`. An insert checks a supplied value, an update a
+  # changed one, and refuses a change to NULL; on an insert NULL is a value not supplied.
+  defp collapse_guards(b, operation, %Collapse{attribute: attribute} = collapse) do
+    column = "NEW.#{q(attribute)}"
+    checked = if operation == :update, do: changed_sql(attribute), else: "#{column} IS NOT NULL"
+    clauses = Info.collapse_clauses(collapse)
+
+    named =
+      for state <- clauses, reason = refused_reason(attribute, state), reason != nil, into: "" do
+        "    IF #{checked} AND #{column} = #{state_literal(state.value)} THEN\n      " <>
+          refusal(b, operation, reason) <> "\n    END IF;\n"
+      end
+
+    answered = for state <- clauses, Info.collapse_writes?(state), do: state_literal(state.value)
+
+    unanswered =
+      if answered == [], do: "TRUE", else: "#{column} NOT IN (#{Enum.join(answered, ", ")})"
+
+    reason =
+      "#{Printer.literal("column #{attribute} has no state ")} || #{column} || " <>
+        Printer.literal(" on this branch")
+
+    null =
+      if operation == :update,
+        do:
+          "    IF #{checked} AND #{column} IS NULL THEN\n      " <>
+            refusal(b, :update, "column #{attribute} cannot be written as NULL") <>
+            "\n    END IF;\n",
+        else: ""
+
+    named <>
+      null <>
+      "    IF #{checked} AND #{unanswered} THEN\n      " <>
+      dynamic_refusal(b, operation, reason) <> "\n    END IF;\n"
+  end
+
+  defp refused_reason(_attribute, %{representation: {:refuse, reason}}), do: reason
+
+  defp refused_reason(attribute, %{derived: true, value: value}),
+    do: "#{attribute} #{value} is derived from the legacy columns, so it cannot be written"
+
+  defp refused_reason(_attribute, _state), do: nil
+
+  # What an insert writes to a legacy column the collapse touches: the clause's `set:` value, or,
+  # where the clause holds the column (an extension state holds them all) or no value is
+  # supplied, the insert's `set:` constant (`constant`, from `Keyword.fetch/2`), else the
+  # fallback's, as for a new shared row: a row being created has no legacy value to keep. Every
+  # arm is cast to the legacy column's type, so the CASE never resolves to `text`.
+  defp collapse_insert_sql(b, %Collapse{attribute: attribute} = collapse, column, constant) do
+    held =
+      case constant do
+        {:ok, value} -> set_value_sql(b, column, value)
+        :error -> set_value_sql(b, column, Info.collapse_fallback(collapse, column))
+      end
+
+    arms =
+      for state <- Info.collapse_clauses(collapse), Info.collapse_writes?(state), into: "" do
+        value =
+          case Info.collapse_write(collapse, state, column) do
+            {:set, value} -> set_value_sql(b, column, value)
+            :hold -> held
+          end
+
+        " WHEN #{state_literal(state.value)} THEN #{value}"
+      end
+
+    "CASE NEW.#{q(attribute)}#{arms} ELSE #{held} END"
+  end
+
+  # What an update writes to a legacy column the collapse touches, only when the collapsed
+  # column changed: the clause's `set:` value, or the stored value where the clause holds the
+  # column. A column every clause holds is not assigned (`nil`): the branch writes only what a
+  # clause sets.
+  defp collapse_update_sql(b, %Collapse{attribute: attribute} = collapse, column, stored) do
+    writes =
+      for state <- Info.collapse_clauses(collapse),
+          Info.collapse_writes?(state),
+          do: {state.value, Info.collapse_write(collapse, state, column)}
+
+    if Enum.all?(writes, &match?({_, :hold}, &1)) do
+      nil
+    else
+      arms =
+        Enum.map_join(writes, "", fn
+          {value, :hold} ->
+            " WHEN #{state_literal(value)} THEN #{stored}"
+
+          {value, {:set, set}} ->
+            " WHEN #{state_literal(value)} THEN #{set_value_sql(b, column, set)}"
+        end)
+
+      "#{stored} = CASE WHEN #{changed_sql(attribute)} " <>
+        "THEN CASE NEW.#{q(attribute)}#{arms} ELSE #{stored} END ELSE #{stored} END"
+    end
+  end
+
+  # Each state column of a collapse and what a write stores in it: the value, when the clause
+  # that takes it is an extension state kept in that column, and NULL otherwise, so a move to a
+  # legacy-encoded state clears it (an extension state is storage, not history).
+  defp extension_state_writes(%Collapse{attribute: attribute} = collapse) do
+    clauses = Info.collapse_clauses(collapse)
+
+    for column <- Enum.uniq(for %{representation: {:extension, c}} <- collapse.states, do: c) do
+      values =
+        for %{representation: {:extension, ^column}, value: value} <- clauses,
+            do: state_literal(value)
+
+      sql =
+        if values == [],
+          do: "NULL",
+          else:
+            "CASE WHEN NEW.#{q(attribute)} IN (#{Enum.join(values, ", ")}) THEN NEW.#{q(attribute)} END"
+
+      {column, sql}
+    end
+  end
+
+  # A `set:` value in the legacy column's own type: a literal, `nil` or an expression such as
+  # `expr(now())`, printed as every write expression is.
+  defp set_value_sql(b, column, value) do
+    "CAST(#{Printer.to_sql(value, ref: Printer.bare_frame(b.twin))} AS " <>
+      "#{Printer.pg_type!(Twin.type!(b.twin, column))})"
+  end
+
+  defp state_literal(value), do: Printer.literal(to_string(value))
+
+  defp changed_sql(attribute), do: "NEW.#{q(attribute)} IS DISTINCT FROM OLD.#{q(attribute)}"
 
   defp delete_branch(_union, %{phase: :read_from_legacy} = b),
     do: "    #{refusal(b, :delete, b.refused_because)}\n"
@@ -833,6 +1041,18 @@ defmodule AshStrangler.Union.Sql do
       })
 
     "RAISE EXCEPTION 'ash_error: %', #{Printer.literal(json)};"
+  end
+
+  # The same refusal, with a reason the trigger builds: a SQL expression of text, for a reason
+  # that quotes the value written.
+  defp dynamic_refusal(branch, operation, reason_sql) do
+    input =
+      "json_build_object('branch', #{Printer.literal(to_string(branch.name))}, " <>
+        "'phase', #{Printer.literal(to_string(branch.phase))}, " <>
+        "'operation', #{Printer.literal(to_string(operation))}, 'reason', #{reason_sql})"
+
+    "RAISE EXCEPTION 'ash_error: %', " <>
+      "json_build_object('exception', #{Printer.literal(@error)}, 'input', #{input})::text;"
   end
 
   defp pg(%{type: type}), do: Printer.pg_type!(type)

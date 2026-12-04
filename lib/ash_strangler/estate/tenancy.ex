@@ -253,6 +253,7 @@ defmodule AshStrangler.Estate.Tenancy do
   defp describe(%Union.Map{}), do: "a `map`"
   defp describe(%Union.Constant{}), do: "a `constant`"
   defp describe(%Union.Unmapped{}), do: "`unmapped`"
+  defp describe(%AshStrangler.Collapse{}), do: "a `collapse`"
 
   defp problem(module, %{name: name}, noun, column, message),
     do: build(module, "#{noun} #{inspect(name)}", column, message)

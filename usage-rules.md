@@ -510,6 +510,13 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
   pg_catalog` (twins need a schema). `AshStrangler.Migration.render_move/2` moves an installed union
   (extension tables, replaced view and functions, no owned table, no trigger) and refuses a changed
   view column list.
+- A column read from legacy flags that a host's state machine moves is a `collapse :col do state ...
+  end` on the branch, the same decision table as a `strangler.source`, never a `map` expression
+  that cannot be written. `{:extension, column}` states (beside the branch's `extension` block) hold
+  what the legacy table cannot encode and are read first; at `:dual_write` a write of the column
+  stores an extension state there, holding the legacy columns, and a legacy-encoded state writes its
+  `set:` (over any `insert_through` constant) and clears it. Refused, derived and unanswered
+  values, and an update to NULL, raise `BranchWriteRefused`.
 - A branch shows every row of its twin unless it has a `filter expr(...)` over the twin's columns;
   rows the filter excludes belong to no branch.
 - Host checks read `AshStrangler.Union.Info` (`lens_kinds/2`, `phase/2`), not the
@@ -517,7 +524,8 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
 - Put a union in an estate's `resources` and check E8 holds its phases to the
   carry rule: nothing at `:read_from_new` with a `deferred` or `legacy_only`
   column, or a column only another module maps. Two union columns never map from
-  one legacy column on a `:dual_write` branch. See `documentation/topics/unions.md`.
+  one legacy column on a `:dual_write` branch; a legacy column a `collapse` writes has no other
+  writer. See `documentation/topics/unions.md`.
 
 ## Derived rows, tenants and obligations
 

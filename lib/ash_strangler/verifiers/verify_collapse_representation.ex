@@ -58,15 +58,27 @@ defmodule AshStrangler.Verifiers.VerifyCollapseRepresentation do
     end
   end
 
-  defp collapse_errors(entry, declared_extension?) do
-    states_by_value = Map.new(entry.states, &{&1.value, &1})
-
+  @doc false
+  # One collapse's problems, each prefixed with its attribute. A union's legacy branch runs the
+  # same checks (`AshStrangler.Verifiers.VerifyUnion`); `holder` names what must declare the
+  # `extension` block an extension state lives in.
+  def collapse_errors(entry, declared_extension?, holder \\ "the source") do
     entry.states
-    |> Enum.flat_map(&state_errors(entry, &1, states_by_value, declared_extension?))
+    |> Enum.flat_map(&state_errors(entry, &1, declared_extension?, holder))
     |> Enum.map(fn message -> "collapse #{inspect(entry.attribute)}: " <> message end)
   end
 
-  defp state_errors(entry, state, states_by_value, declared_extension?) do
+  @doc false
+  # The state a `{:lossy, to: value}` write applies: the clause for `value` that has a `set:`,
+  # else the first clause for it, which the verifier then refuses. A value may answer twice on a
+  # union branch, as an extension state and as a legacy-encoded one, so the union's write
+  # (`AshStrangler.Union.Info.collapse_write/3`) resolves `to:` here too.
+  def lossy_target(states, to) do
+    Enum.find(states, &(&1.value == to and &1.set not in [nil, []])) ||
+      Enum.find(states, &(&1.value == to))
+  end
+
+  defp state_errors(entry, state, declared_extension?, holder) do
     represented? = state.representation != nil
     set_declared? = state.set not in [nil, []]
 
@@ -84,7 +96,7 @@ defmodule AshStrangler.Verifiers.VerifyCollapseRepresentation do
           if declared_extension?,
             do: [],
             else: [
-              "state #{inspect(state.value)} declares {:extension, _} but the source has no `extension` block -- there is no table for the implicit column to live in"
+              "state #{inspect(state.value)} declares {:extension, _} but #{holder} has no `extension` block -- there is no table for the implicit column to live in"
             ]
 
         represented_errors(state) ++ missing_extension
@@ -93,7 +105,7 @@ defmodule AshStrangler.Verifiers.VerifyCollapseRepresentation do
         represented_errors(state)
 
       match?({:lossy, _, _}, state.representation) ->
-        represented_errors(state) ++ lossy_errors(entry, state, states_by_value)
+        represented_errors(state) ++ lossy_errors(entry, state)
 
       state.when == nil ->
         [
@@ -144,21 +156,21 @@ defmodule AshStrangler.Verifiers.VerifyCollapseRepresentation do
     Enum.reject([when_error, set_error], &is_nil/1)
   end
 
-  defp lossy_errors(_entry, state, states_by_value) do
+  defp lossy_errors(entry, state) do
     {:lossy, to, _loss} = state.representation
 
-    case Map.fetch(states_by_value, to) do
-      :error ->
+    case lossy_target(entry.states, to) do
+      nil ->
         [
           "state #{inspect(state.value)} collapses to `to: #{inspect(to)}`, which names no state of this table"
         ]
 
-      {:ok, %{set: to_set}} when to_set in [nil, []] ->
+      %{set: to_set} when to_set in [nil, []] ->
         [
           "state #{inspect(state.value)} collapses to `to: #{inspect(to)}`, which has no `set:` -- the loss applies that state's write values"
         ]
 
-      {:ok, _found} ->
+      _found ->
         []
     end
   end

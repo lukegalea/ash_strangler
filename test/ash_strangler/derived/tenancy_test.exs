@@ -338,6 +338,18 @@ defmodule AshStrangler.TenancyTest do
              )
   end
 
+  test "a collapse answering the tenant column is refused" do
+    collapse = ~S"""
+    collapse :clinic do
+      state "0f8e2c5a-1d3b-4c6e-9a7f-2b4d6e8f0a1c", when: :otherwise, set: [clinic_id: 1]
+    end
+    """
+
+    assert [%{message: message}] = problems(union(collapse, tenant_of(:clinic)))
+    assert message =~ "branch :north"
+    assert message =~ "answers the tenant column with a `collapse`, not `tenant_of`"
+  end
+
   test "a nullable tenant column is refused" do
     assert [%{message: message}] =
              problems(

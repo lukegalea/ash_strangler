@@ -17,6 +17,8 @@ One canonical relation, a view over legacy branches and an owned branch.
    * map
    * constant
    * tenant_of
+   * collapse
+     * state
    * unmapped
    * extension
    * not_written_back
@@ -89,8 +91,9 @@ legacy name
 A legacy branch: rows that live in a twin's relation. Its `phase` is its
 own. In `:read_from_legacy` a write that would land on the branch is refused
 with `refused_because`. In `:dual_write` an update or delete of one of its
-rows is carried to the legacy table (renamed columns only), and an insert
-naming it lands in the legacy table when it declares `insert_through`.
+rows is carried to the legacy table (renamed columns and `collapse` columns
+only), and an insert naming it lands in the legacy table when it declares
+`insert_through`.
 In `:read_from_new` and `:decommissioned` the branch has left the view: its
 rows now live in the owned table.
 
@@ -100,6 +103,8 @@ rows now live in the owned table.
  * [map](#union-legacy-map)
  * [constant](#union-legacy-constant)
  * [tenant_of](#union-legacy-tenant_of)
+ * [collapse](#union-legacy-collapse)
+   * state
  * [unmapped](#union-legacy-unmapped)
  * [extension](#union-legacy-extension)
  * [not_written_back](#union-legacy-not_written_back)
@@ -291,6 +296,99 @@ tenant_of :clinic, kind: {Clinic.Keys, :clinic}, from: :clinic_id
 
 Target: `AshStrangler.Union.TenantKey`
 
+### union.legacy.collapse
+```elixir
+collapse attribute
+```
+
+
+A column read from the twin's columns through a decision table, and written back through
+it at `:dual_write`: the `state` clauses of a `strangler.source` collapse.
+
+The view reads each `{:extension, column}` state first, from the extension table (the
+branch needs an `extension` block), then the `when:` guards in declared order, then
+`:otherwise`. A write of the column, through an insert naming the branch or an update
+that changes it, stores an extension state in the extension table and holds the legacy
+columns; a legacy-encoded state writes its `set:` and clears the extension state. A
+refused, `derived:` or unanswered value, and an update to NULL, raise
+`BranchWriteRefused`. An insert that leaves the column out writes the `insert_through`
+constants, else the `:otherwise` clause's `set:`.
+
+
+### Nested DSLs
+ * [state](#union-legacy-collapse-state)
+
+
+### Examples
+```
+collapse :stage do
+  state :drafting, representation: {:extension, :stage_state}
+  state :closed, representation: {:refuse, reason: "north closes its own rows"}
+  state :archived, when: expr(not is_nil(archived)), derived: true
+  state :live, when: expr(processed == true), set: [verified: true]
+  state :drafting, when: :otherwise, set: [processed: false]
+end
+
+```
+
+
+
+### Arguments
+
+| Name | Type | Default | Docs |
+|------|------|---------|------|
+| [`attribute`](#union-legacy-collapse-attribute){: #union-legacy-collapse-attribute .spark-required} | `atom` |  |  |
+
+
+
+### union.legacy.collapse.state
+```elixir
+state value
+```
+
+
+One clause of a branch's `collapse`: a guard over the twin's columns, and what a write of
+its value stores.
+
+
+
+
+### Examples
+```
+state :live, when: expr(processed == true), set: [verified: true]
+```
+
+
+
+### Arguments
+
+| Name | Type | Default | Docs |
+|------|------|---------|------|
+| [`value`](#union-legacy-collapse-state-value){: #union-legacy-collapse-state-value .spark-required} | `any` |  | The attribute value this clause produces. |
+### Options
+
+| Name | Type | Default | Docs |
+|------|------|---------|------|
+| [`when`](#union-legacy-collapse-state-when){: #union-legacy-collapse-state-when } | `:otherwise \| any` |  | The guard, as an expression over the twin's columns, or `:otherwise` for the fallback clause, which comes last. Required unless `representation:` says otherwise. |
+| [`representation`](#union-legacy-collapse-state-representation){: #union-legacy-collapse-state-representation } | `any` |  | The answer for a state the legacy table cannot hold. One of:   * `{:extension, :column}`: the value lives in `column` of the union's extension     table, added implicitly and typed as the collapsed column. It is read before any     legacy guard; a write stores it there and holds the legacy columns. No `when:` and     no `set:`.   * `{:refuse, reason: "..."}`: a write of the state raises `BranchWriteRefused` with     the reason. Never read; no `when:` and no `set:`.   * `{:lossy, to: :state, loss: "..."}`: a write of the state applies the `set:` of the     `to:` state's clause that has one. Never read; no `when:`. |
+| [`derived`](#union-legacy-collapse-state-derived){: #union-legacy-collapse-state-derived } | `boolean` | `false` | The state is a FUNCTION of legacy data — time-nondeterministic guards allowed (`expr(expiry_date < fragment("CURRENT_DATE"))`), because the expression renders in the view's SELECT and never in a generated column. Forward-only: no `set:` (there is nothing to write back — the state was never stored), and the backward direction never produces it. A machine transition whose `to:` is a derived state is refused by `VerifyStateMachineBacked` — the write could never stick. |
+| [`set`](#union-legacy-collapse-state-set){: #union-legacy-collapse-state-set } | `keyword` |  | What a write of this state stores in the legacy columns. A column it leaves out is held: an update keeps the stored value, and an insert takes the branch's `insert_through` constant, else the `:otherwise` clause's value. Values are literals, `nil` or `expr(...)`; a union branch does not take `touch()`. |
+
+
+
+
+
+### Introspection
+
+Target: `AshStrangler.Collapse.State`
+
+
+
+
+### Introspection
+
+Target: `AshStrangler.Collapse`
+
 ### union.legacy.unmapped
 ```elixir
 unmapped attributes
@@ -443,9 +541,10 @@ At `:dual_write`, an insert naming this branch (`NEW."__branch" = '<branch>'`) l
 legacy table. The legacy table allocates its own key, so the trigger inserts the legacy row,
 then returns the view row of that key, and `RETURNING` carries the key and every default.
 The insert writes the branch's plain `map` columns (the columns a `:dual_write` update
-writes, minus the ones read from a legacy column that forms the key), upserts `extension`
-columns into the extension table, and refuses a supplied value for a column it cannot write
-(an expression, a constant, an unmapped column, a `not_written_back` column, the key).
+writes, minus the ones read from a legacy column that forms the key) and its `collapse`
+columns, upserts `extension` columns into the extension table, and refuses a supplied value
+for a column it cannot write (an expression, a constant, an unmapped column, a
+`not_written_back` column, the key).
 Without it, an insert naming the branch is refused and inserts land in the owned branch.
 
 
@@ -567,9 +666,10 @@ At `:dual_write`, an insert naming this branch (`NEW."__branch" = '<branch>'`) l
 legacy table. The legacy table allocates its own key, so the trigger inserts the legacy row,
 then returns the view row of that key, and `RETURNING` carries the key and every default.
 The insert writes the branch's plain `map` columns (the columns a `:dual_write` update
-writes, minus the ones read from a legacy column that forms the key), upserts `extension`
-columns into the extension table, and refuses a supplied value for a column it cannot write
-(an expression, a constant, an unmapped column, a `not_written_back` column, the key).
+writes, minus the ones read from a legacy column that forms the key) and its `collapse`
+columns, upserts `extension` columns into the extension table, and refuses a supplied value
+for a column it cannot write (an expression, a constant, an unmapped column, a
+`not_written_back` column, the key).
 Without it, an insert naming the branch is refused and inserts land in the owned branch.
 
 

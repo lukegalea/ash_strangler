@@ -324,7 +324,7 @@ defmodule AshStrangler.Estate.Report do
   end
 
   # Each legacy branch reads its twin through its key and its mappings; a
-  # `:dual_write` branch writes the columns it renames.
+  # `:dual_write` branch writes the columns it renames and the ones its collapses write.
   defp union_claims(union, catalog) do
     branches = AshStrangler.Union.Info.branches(union)
 
@@ -403,20 +403,31 @@ defmodule AshStrangler.Estate.Report do
   defp mapping_reads(%{from: from}),
     do: for({[], attribute} <- AshStrangler.Expr.refs(from), do: attribute)
 
+  # A collapse reads the columns its guards name.
+  defp mapping_reads(%AshStrangler.Collapse{states: states}) do
+    for %{when: guard} <- states,
+        guard not in [nil, :otherwise],
+        {[], attribute} <- AshStrangler.Expr.refs(guard),
+        do: attribute
+  end
+
   defp mapping_reads(_other), do: []
 
-  defp branch_writes(%{mappings: mappings}) do
-    for %{from: from} <- mappings,
-        attribute <-
-          (if is_atom(from) do
-             [from]
-           else
-             case AshStrangler.Expr.simple_reference(from) do
-               {:ok, attribute} -> [attribute]
-               :error -> []
-             end
-           end),
-        do: attribute
+  defp branch_writes(%{mappings: mappings} = branch) do
+    plain =
+      for %{from: from} <- mappings,
+          attribute <-
+            (if is_atom(from) do
+               [from]
+             else
+               case AshStrangler.Expr.simple_reference(from) do
+                 {:ok, attribute} -> [attribute]
+                 :error -> []
+               end
+             end),
+          do: attribute
+
+    plain ++ AshStrangler.Union.Info.collapse_writes(branch)
   end
 
   defp secret_claims(twins) do
