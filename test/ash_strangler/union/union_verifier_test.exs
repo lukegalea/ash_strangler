@@ -462,6 +462,12 @@ defmodule AshStrangler.UnionVerifierTest do
       assert :ok = VerifyUnion.verify(probe(union).spark_dsl_config())
     end
 
+    test "a collapse with an extension state beside an empty extension block is accepted" do
+      union = collapse_union(@stage <> "\nextension []", "column :stage, :string")
+
+      assert :ok = VerifyUnion.verify(probe(union).spark_dsl_config())
+    end
+
     test "an extension state on a branch with no extension block" do
       assert rejection(collapse_union(@stage, "column :stage, :string")) =~
                "collapse :stage: state :reviewing declares {:extension, _} but the branch has no `extension` block"
