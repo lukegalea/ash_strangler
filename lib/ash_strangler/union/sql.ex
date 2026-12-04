@@ -829,10 +829,12 @@ defmodule AshStrangler.Union.Sql do
 
   # --- columns read and written through a collapse -------------------------------
 
-  # The forward CASE, in the order of the shared-row collapse (`AshStrangler.Lens`): the extension
-  # states first, because a state written there outranks anything the legacy columns could imply;
-  # then the `when:` guards over the twin's columns, `derived:` ones included; then `:otherwise`,
-  # wherever each is declared. A refused or lossy state is never read.
+  # The forward CASE: the extension states first, wherever each is declared, because a state
+  # written there outranks anything the legacy columns could imply; then the `when:` guards over
+  # the twin's columns in declared order, `derived:` ones included; then `:otherwise`. The
+  # shared-row read does not do this yet: `collapse_forward/1` in `AshStrangler.Lens` reads its
+  # arms in declared order, so there an extension state declared below a guard is read after it.
+  # A refused or lossy state is never read.
   defp collapse_read_sql(%Collapse{states: states}, frame) do
     extension_arms =
       for %{representation: {:extension, column}, value: value} <- states,
