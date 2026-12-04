@@ -266,7 +266,6 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
         uniq: true,
         do: problem
       ),
-      Enum.map(collapses, &repeated_values/1),
       Enum.map(collapses, &repeated_otherwise/1),
       unfilled_on_insert(branch, collapses),
       unreadable_on_insert(branch, collapses),
@@ -288,41 +287,6 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
         []
     end
   end
-
-  # A write takes the first clause of a value, so a later clause for it never takes effect. The
-  # one repeat that does is an extension state followed by a legacy-encoded clause, which reads
-  # the legacy rows no write has put in the extension state. Values are compared as text, as the
-  # trigger compares them, so `:live` and `"live"` are one value.
-  defp repeated_values(%Collapse{attribute: a, states: states}) do
-    states
-    |> Enum.group_by(&to_string(&1.value))
-    |> Enum.flat_map(fn
-      {_value, [_]} ->
-        []
-
-      {_value, [%{representation: {:extension, _}}, %{representation: nil, derived: false}]} ->
-        []
-
-      {_value, [first | later]} ->
-        [
-          "collapse #{inspect(a)} declares #{inspect(first.value)} as " <>
-            Enum.map_join([first | later], ", then ", &clause_kind/1) <>
-            ": a write takes the first, so the " <>
-            Enum.map_join(later, " and the ", &clause_kind/1) <>
-            if(match?([_], later),
-              do: " clause never takes effect",
-              else: " clauses never take effect"
-            ) <>
-            ". A value is declared twice only as an extension state followed by a legacy-encoded clause"
-        ]
-    end)
-  end
-
-  defp clause_kind(%{derived: true}), do: "`derived:`"
-  defp clause_kind(%{representation: {:extension, _}}), do: "`{:extension, _}`"
-  defp clause_kind(%{representation: {:refuse, _}}), do: "`{:refuse, _}`"
-  defp clause_kind(%{representation: {:lossy, _, _}}), do: "`{:lossy, _}`"
-  defp clause_kind(_state), do: "a legacy-encoded clause"
 
   # An insert through the branch writes every legacy column a collapse it writes touches; where
   # the written state holds one, the value is `insert_through`'s constant, else the `:otherwise`

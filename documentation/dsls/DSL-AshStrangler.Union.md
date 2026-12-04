@@ -305,14 +305,15 @@ collapse attribute
 A column read from the twin's columns through a decision table, and written back through
 it at `:dual_write`: the `state` clauses of a `strangler.source` collapse.
 
-The view reads each `{:extension, column}` state first, from the extension table (the
-branch needs an `extension` block), then the `when:` guards in declared order, then
-`:otherwise`. A write of the column, through an insert naming the branch or an update
-that changes it, stores an extension state in the extension table and holds the legacy
-columns; a legacy-encoded state writes its `set:` and clears the extension state. A
-refused, `derived:` or unanswered value, and an update to NULL, raise
-`BranchWriteRefused`. An insert that leaves the column out writes the `insert_through`
-constants, else the `:otherwise` clause's `set:`.
+The view tries the clauses in declared order, `:otherwise` last. Each `{:extension, column}`
+state reads the extension table (the branch needs an `extension` block) and is declared
+before every `when:` guard, so it is read first; then the guards over the twin's columns.
+A write of the column, through an insert naming the branch or an update that changes it,
+stores an extension state in the extension table and holds the legacy columns; a
+legacy-encoded state writes its `set:` and clears the extension state. A refused,
+`derived:` or unanswered value, and an update to NULL, raise `BranchWriteRefused`. An
+insert that leaves the column out writes the `insert_through` constants, else the
+`:otherwise` clause's `set:`.
 
 
 ### Nested DSLs
@@ -370,7 +371,7 @@ state :live, when: expr(processed == true), set: [verified: true]
 | Name | Type | Default | Docs |
 |------|------|---------|------|
 | [`when`](#union-legacy-collapse-state-when){: #union-legacy-collapse-state-when } | `:otherwise \| any` |  | The guard, as an expression over the twin's columns, or `:otherwise` for the fallback clause, which comes last. Required unless `representation:` says otherwise. |
-| [`representation`](#union-legacy-collapse-state-representation){: #union-legacy-collapse-state-representation } | `any` |  | The answer for a state the legacy table cannot hold. One of:   * `{:extension, :column}`: the value lives in `column` of the union's extension     table, added implicitly and typed as the collapsed column. It is read before any     legacy guard; a write stores it there and holds the legacy columns. No `when:` and     no `set:`.   * `{:refuse, reason: "..."}`: a write of the state raises `BranchWriteRefused` with     the reason. Never read; no `when:` and no `set:`.   * `{:lossy, to: :state, loss: "..."}`: a write of the state applies the `set:` of the     `to:` state's clause that has one. Never read; no `when:`. |
+| [`representation`](#union-legacy-collapse-state-representation){: #union-legacy-collapse-state-representation } | `any` |  | The answer for a state the legacy table cannot hold. One of:   * `{:extension, :column}`: the value lives in `column` of the union's extension     table, added implicitly and typed as the collapsed column. Declared before every     `when:` guard, it is read before them; a write stores it there and holds the legacy     columns. No `when:` and no `set:`.   * `{:refuse, reason: "..."}`: a write of the state raises `BranchWriteRefused` with     the reason. Never read; no `when:` and no `set:`.   * `{:lossy, to: :state, loss: "..."}`: a write of the state applies the `set:` of the     `to:` state's clause that has one. Never read; no `when:`. |
 | [`derived`](#union-legacy-collapse-state-derived){: #union-legacy-collapse-state-derived } | `boolean` | `false` | The state is a FUNCTION of legacy data — time-nondeterministic guards allowed (`expr(expiry_date < fragment("CURRENT_DATE"))`), because the expression renders in the view's SELECT and never in a generated column. Forward-only: no `set:` (there is nothing to write back — the state was never stored), and the backward direction never produces it. A machine transition whose `to:` is a derived state is refused by `VerifyStateMachineBacked` — the write could never stick. |
 | [`set`](#union-legacy-collapse-state-set){: #union-legacy-collapse-state-set } | `keyword` |  | What a write of this state stores in the legacy columns. A column it leaves out is held: an update keeps the stored value, and an insert takes the branch's `insert_through` constant, else the `:otherwise` clause's value. Values are literals, `nil` or `expr(...)`; a union branch does not take `touch()`. |
 
