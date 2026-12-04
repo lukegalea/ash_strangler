@@ -216,7 +216,7 @@ defmodule AshStrangler.Verifiers.VerifyUnion do
   # allocates the key, and the trigger finds the row by it), takes no `touch()` (a union write has
   # no timestamp-preserving node), and keeps its extension states in columns of its own.
   defp collapse_problems(branch, columns) do
-    declared_extension? = Info.extension_columns(branch) != []
+    declared_extension? = Enum.any?(branch.mappings, &is_struct(&1, Extension))
     collapses = Info.collapses(branch)
     attrs = Twin.columns(branch.twin)
     key_sources = Enum.flat_map(branch.keys, &List.wrap(&1.from))
