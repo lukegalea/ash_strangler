@@ -870,6 +870,35 @@ Ash. `Sql.Notify` is refused in this phase (PostgreSQL rejects row-level
 triggers on a view); the ledger trigger is accepted, targeting the owned
 table.
 
+A transaction can also declare its W3C trace context
+(`AshStrangler.Context.set(Repo, [traceparent: tp], fun)`). The trigger stores
+a well-formed value on the event (NULL otherwise), and observations carry it,
+so a trace can run from the legacy write, through the ledger, to whatever reads
+the change next.
+
+### Is the change visible yet?
+
+A test that writes on one side and reads on the other should wait for the
+cause, not for a screen to change. `AshStrangler.Visibility` answers it from
+the phase:
+
+```elixir
+defmodule MyApp.Visibility do
+  use AshStrangler.Visibility,
+    repo: MyApp.Repo,
+    kinds: [
+      contract: [resource: MyApp.Contract],
+      account: [resource: MyApp.Account, observer: MyApp.AccountObserver]
+    ]
+end
+```
+
+A shared-row phase is visible at once. An observed kind is visible when its
+observer's receipt for that change is `ok`, and `explain/4` reports the
+latency from the ledger event to the receipt. A missing receipt is pending, and
+an unknown phase is an error: neither is ever visible. The answers have the
+shape of `AshJourneys.Probe`, so a journey module can name it as its `probe:`.
+
 → [The change ledger in full](documentation/topics/the-change-ledger.md)
 
 ---

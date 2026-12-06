@@ -204,6 +204,7 @@ defmodule AshStrangler.Sql.LedgerTest do
       assert names == [
                :strangler_ledger_events_table,
                :strangler_ledger_events_index,
+               :strangler_ledger_events_traceparent,
                :strangler_ledger_legacy_users_function,
                :strangler_ledger_legacy_users_trigger
              ]
@@ -224,7 +225,8 @@ defmodule AshStrangler.Sql.LedgerTest do
 
   describe "the table" do
     setup do
-      [_table, _index, _function, trigger] = statements = Ledger.build(LedgeredUser)
+      [_table, _index, _traceparent, _function, trigger] =
+        statements = Ledger.build(LedgeredUser)
 
       {:ok, statements: statements, trigger: trigger}
     end
@@ -261,6 +263,22 @@ defmodule AshStrangler.Sql.LedgerTest do
       end
     end
 
+    test "the trace context column is its own statement, so an existing ledger gets it", %{
+      statements: [table, _index, traceparent | _]
+    } do
+      # CREATE TABLE IF NOT EXISTS does nothing to a ledger an earlier version
+      # created; the ALTER reaches it, and the table statement is unchanged.
+      refute table.up =~ "traceparent"
+
+      assert traceparent.name == :strangler_ledger_events_traceparent
+
+      assert traceparent.up ==
+               "ALTER TABLE #{@table} ADD COLUMN IF NOT EXISTS traceparent text\n"
+
+      assert traceparent.down ==
+               "ALTER TABLE IF EXISTS #{@table} DROP COLUMN IF EXISTS traceparent;"
+    end
+
     test "the index is partial on unprocessed rows", %{statements: [_table, index | _]} do
       # The drain's whole world is `WHERE processed_at IS NULL`, so processed
       # rows drop out of the index instead of accumulating in it forever.
@@ -275,7 +293,7 @@ defmodule AshStrangler.Sql.LedgerTest do
     end
 
     test "the function writes the event and wakes the drain, transactionally", %{
-      statements: [_table, _index, function | _]
+      statements: [_table, _index, _traceparent, function | _]
     } do
       assert function.up == """
              CREATE OR REPLACE FUNCTION "strangler_ledger_legacy_users"() RETURNS trigger
@@ -288,6 +306,7 @@ defmodule AshStrangler.Sql.LedgerTest do
                new_row jsonb;
                changed jsonb;
                actor_confidence text;
+               traceparent text;
              BEGIN
                affected := COALESCE(NEW, OLD);
 
@@ -329,6 +348,18 @@ defmodule AshStrangler.Sql.LedgerTest do
                      OR nullif(current_setting('ash_strangler.actor', true), '') IS NOT NULL
                    THEN 'asserted' ELSE NULL END;
 
+                 -- Trace context: a W3C traceparent the enclosing transaction declared
+                 -- (AshStrangler.Context's `traceparent:`), kept only when it is well
+                 -- formed -- version 00, a non-zero trace id and parent id. Anything
+                 -- else is stored as NULL rather than as a trace id nobody can follow.
+                 traceparent := nullif(current_setting('ash_strangler.traceparent', true), '');
+                 IF traceparent IS NOT NULL AND (
+                      traceparent !~ '^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$'
+                      OR traceparent ~ '^00-0{32}-'
+                      OR traceparent ~ '^00-[0-9a-f]{32}-0{16}-') THEN
+                   traceparent := NULL;
+                 END IF;
+
                  -- Committed WITH the legacy write or not at all: that is the whole
                  -- guarantee the ledger exists for, and it is why this is a synchronous
                  -- insert rather than a queue.
@@ -336,7 +367,7 @@ defmodule AshStrangler.Sql.LedgerTest do
                    (source_schema, source_table, operation, primary_key, old_row, new_row,
                     changed_columns, transaction_id, transaction_timestamp,
                     source_system, source_correlation_id, source_request_id, source_user,
-                    actor_confidence)
+                    actor_confidence, traceparent)
                  VALUES
                    (TG_TABLE_SCHEMA, TG_TABLE_NAME, lower(TG_OP),
                     jsonb_build_object('id', affected.id),
@@ -346,7 +377,7 @@ defmodule AshStrangler.Sql.LedgerTest do
                     nullif(current_setting('ash_strangler.correlation_id', true), ''),
                     nullif(current_setting('ash_strangler.causation_id', true), ''),
                     nullif(current_setting('ash_strangler.actor', true), ''),
-                    actor_confidence)
+                    actor_confidence, traceparent)
                  RETURNING id INTO event_id;
 
                  -- The wake, key-only. The event id is a bigint, so the payload is a

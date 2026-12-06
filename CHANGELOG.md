@@ -19,6 +19,28 @@ Requires Elixir 1.20 or later.
 
 ### Features
 
+- **A visibility probe.** `use AshStrangler.Visibility, repo: Repo, kinds:
+  [...]` defines `visible/4`, `kinds/0` and `explain/4`. A kind whose
+  resource is in a shared-row phase (`:read_from_legacy`, `:dual_write`,
+  `:read_from_new`) is `:visible` on the first ask. A kind with an
+  `observer:` waits for that observer's `ok` receipt for one change: the
+  newest ledger event for the record, or the one a `change:` function names,
+  never an older change's receipt. Until then it is `{:pending, :no_change}`,
+  `{:pending, :projecting}` or `{:pending, :awaiting_receipt}`. An unknown kind
+  or phase, no record, no ledger, a quarantined receipt and a failed query are
+  errors. `explain/4` adds the phase, the path, the change id and the latency
+  from the event to the receipt. The answers have the shape of
+  `AshJourneys.Probe`, and the module declares that behaviour when it is
+  loaded; the package does not depend on ash_journeys.
+- **Trace context on the ledger.** `AshStrangler.Context` takes
+  `traceparent:`, and the ledger trigger stores it in a new
+  `legacy_change_events.traceparent` column when it is a well-formed W3C
+  traceparent (NULL otherwise). The column comes from a new statement,
+  `strangler_ledger_events_traceparent` (`ALTER TABLE ... ADD COLUMN IF NOT
+  EXISTS`), and the trigger function changes, so a host with `ledger? true`
+  regenerates its strangler migration. The observation drain reads the column
+  as `to_jsonb(e) ->> 'traceparent'`, so it keeps working before that
+  migration runs, and `Observation.source` carries `traceparent`.
 - **A union branch `collapse`: states its legacy table cannot hold.** A
   `legacy` branch takes `collapse :attr do state ... end`, the decision table
   of a `strangler.source` collapse, so a column a host's state machine moves
