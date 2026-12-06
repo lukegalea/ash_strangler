@@ -138,6 +138,7 @@ the drain or for supplementary capture:
 | `transaction_timestamp` | the trigger | `transaction_timestamp()` — the legacy write's own clock, not the drain's |
 | `emitted_at` | the table default | `now()` |
 | `processed_at` | the drain | the cursor's other half: `NULL` means "not yet ingested" |
+| `traceparent` | the trigger | the W3C trace context the transaction declared (`AshStrangler.Context`'s `traceparent:`), when well formed; `NULL` otherwise. Added by its own statement, `strangler_ledger_events_traceparent`, so an existing ledger gets it from the next generated migration |
 | `source_system`, `source_user`, `source_request_id`, `source_correlation_id`, `actor_confidence` | **nobody, yet** | attribution slots; a generic trigger cannot know who the old application's user was, and inventing one would be worse than `NULL` |
 
 `changed_columns` is computed per key with `IS DISTINCT FROM`. An `UPDATE` that

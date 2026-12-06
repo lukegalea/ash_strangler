@@ -114,6 +114,17 @@ defmodule AshStrangler.Sql.Ledger do
   the old application's user was, and inventing a value would be worse than
   admitting there is none.
 
+  `traceparent` is the W3C trace context of the transaction that wrote the
+  row, when it declared one (`AshStrangler.Context`'s `traceparent:`, the
+  `ash_strangler.traceparent` setting). It lets a trace run from the write,
+  through the ledger, to whatever reads the change next. The trigger keeps only
+  a well-formed value (version `00`, a non-zero trace id and parent id) and
+  stores NULL otherwise. The column comes from its own statement,
+  `strangler_ledger_events_traceparent` (`ALTER TABLE ... ADD COLUMN IF NOT
+  EXISTS`), so a ledger created by an earlier version gets it from the next
+  generated migration, and readers select it with `to_jsonb(row) ->>
+  'traceparent'`, which is NULL on a table that does not have it yet.
+
   ## The row image is the twin's columns, never the whole row
 
   `old_row`/`new_row` are `jsonb_build_object` over `image_columns/1`: the
@@ -255,6 +266,11 @@ defmodule AshStrangler.Sql.Ledger do
         down: "DROP INDEX IF EXISTS \"legacy_change_events_unprocessed_idx\";"
       },
       %{
+        name: :strangler_ledger_events_traceparent,
+        up: traceparent_up(),
+        down: "ALTER TABLE IF EXISTS #{@events_table} DROP COLUMN IF EXISTS traceparent;"
+      },
+      %{
         name: :"strangler_ledger_#{schema}_#{table}_function",
         up: function_up(function, channel, key_column, image_columns(resource_or_dsl)),
         # Functions drop CASCADE so a trigger that outlived its function by a
@@ -315,6 +331,17 @@ defmodule AshStrangler.Sql.Ledger do
     """
   end
 
+  # Its own statement, not a line in `table_up/0`: `CREATE TABLE IF NOT
+  # EXISTS` does nothing to a table an earlier version created, so a column
+  # added there would reach new installs only. The ALTER reaches both, and
+  # leaves the table statement's text (and so every installed snapshot of it)
+  # as it was.
+  defp traceparent_up do
+    """
+    ALTER TABLE #{@events_table} ADD COLUMN IF NOT EXISTS traceparent text
+    """
+  end
+
   # Partial on purpose: the drain's whole world is `WHERE processed_at IS
   # NULL`, and processed rows drop out of the index instead of accumulating in
   # it forever.
@@ -338,6 +365,7 @@ defmodule AshStrangler.Sql.Ledger do
       new_row jsonb;
       changed jsonb;
       actor_confidence text;
+      traceparent text;
     BEGIN
       affected := COALESCE(NEW, OLD);
 
@@ -379,6 +407,18 @@ defmodule AshStrangler.Sql.Ledger do
             OR nullif(current_setting('ash_strangler.actor', true), '') IS NOT NULL
           THEN 'asserted' ELSE NULL END;
 
+        -- Trace context: a W3C traceparent the enclosing transaction declared
+        -- (AshStrangler.Context's `traceparent:`), kept only when it is well
+        -- formed -- version 00, a non-zero trace id and parent id. Anything
+        -- else is stored as NULL rather than as a trace id nobody can follow.
+        traceparent := nullif(current_setting('ash_strangler.traceparent', true), '');
+        IF traceparent IS NOT NULL AND (
+             traceparent !~ '^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$'
+             OR traceparent ~ '^00-0{32}-'
+             OR traceparent ~ '^00-[0-9a-f]{32}-0{16}-') THEN
+          traceparent := NULL;
+        END IF;
+
         -- Committed WITH the legacy write or not at all: that is the whole
         -- guarantee the ledger exists for, and it is why this is a synchronous
         -- insert rather than a queue.
@@ -386,7 +426,7 @@ defmodule AshStrangler.Sql.Ledger do
           (source_schema, source_table, operation, primary_key, old_row, new_row,
            changed_columns, transaction_id, transaction_timestamp,
            source_system, source_correlation_id, source_request_id, source_user,
-           actor_confidence)
+           actor_confidence, traceparent)
         VALUES
           (TG_TABLE_SCHEMA, TG_TABLE_NAME, lower(TG_OP),
            jsonb_build_object(#{Printer.literal(key_column)}, affected.#{Printer.identifier(key_column)}),
@@ -396,7 +436,7 @@ defmodule AshStrangler.Sql.Ledger do
            nullif(current_setting('ash_strangler.correlation_id', true), ''),
            nullif(current_setting('ash_strangler.causation_id', true), ''),
            nullif(current_setting('ash_strangler.actor', true), ''),
-           actor_confidence)
+           actor_confidence, traceparent)
         RETURNING id INTO event_id;
 
         -- The wake, key-only. The event id is a bigint, so the payload is a

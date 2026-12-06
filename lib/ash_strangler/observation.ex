@@ -93,6 +93,8 @@ defmodule AshStrangler.Observation do
         primary_key: row.primary_key,
         transaction_id: row.transaction_id,
         timestamp: row.transaction_timestamp,
+        # The W3C trace context the writing transaction declared, or nil.
+        traceparent: Map.get(row, :traceparent),
         # Attributes this projection does NOT speak for: joined reads (their
         # source row is elsewhere -- invalidations own those), extension
         # columns (not legacy storage) and the key (record_id covers it).

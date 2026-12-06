@@ -468,6 +468,10 @@ incomplete backfill produces missing rows, not an error.
 
 39. **An optimistic lock needs a stored version.** Ash's `optimistic_lock/1` on an attribute the mapping answers with a `constant` is refused (`VerifyOptimisticLock`) on updates and soft destroys before `:read_from_new`: the view returns the same value for every row, so the lock refuses nothing and its increment has nowhere to go. If a host base resource locks every update, give the strangled resource the base's opt-out; do not map a fake version.
 
+40. **Ask whether a change is visible; never sleep for it.** `use AshStrangler.Visibility, repo: Repo, kinds: [contract: [resource: MyApp.Contract], account: [resource: MyApp.Account, observer: MyApp.AccountObserver]]` defines `visible(app, kind, record, context)`, `kinds/0` and `explain/4`, in the shape of `AshJourneys.Probe`. A kind with no `observer:` in `:read_from_legacy`, `:dual_write` or `:read_from_new` reads shared rows and is `:visible` at once. A kind with an `observer:` waits for that observer's `ok` receipt for one change (the newest ledger event for the record, or the event a `change:` function names); until then it is `{:pending, :no_change | :projecting | :awaiting_receipt}`. An unknown kind or phase, no record, no ledger, a quarantined receipt or a failed query is `{:error, _}`. Missing or failed data is never `:visible`; do not wrap the probe to turn an error into a pass, and give `change:` when the exact event is known.
+
+41. **Trace context rides the ledger only when it is well formed.** Pass `traceparent:` to `AshStrangler.Context.set/3` and the trigger stores it on the event when it is a W3C `00-` traceparent with a non-zero trace id and parent id, and NULL otherwise. It is not attribution and does not make `actor_confidence` `asserted`. The column comes from the `strangler_ledger_events_traceparent` statement: regenerate the strangler migration (`mix ash.codegen <name>` with `AshStrangler.Codegen` attached, or `mix ash_strangler.gen.migration`) after upgrading. Read it as `to_jsonb(e) ->> 'traceparent'` where a ledger may predate it; observations carry it in `source.traceparent`.
+
 ---
 
 ## Union sources

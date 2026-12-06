@@ -15,6 +15,9 @@ defmodule AshStrangler.Observation.Processor do
        not take the row from it. The lock only serialises concurrent drains;
        correctness after commit comes from idempotence (the partial unique
        index on `(source_event_id, resource)` and the receipts table).
+       It reads the event's `traceparent` as `to_jsonb(e) ->> 'traceparent'`:
+       NULL on a ledger created before the column existed, so a host that has
+       not yet run the migration adding it keeps draining.
     2. project each event into `strangler_observations`
        (`ON CONFLICT DO NOTHING` — replay inserts nothing).
     3. an event on relation R additionally invalidates every OTHER strangled
@@ -93,13 +96,14 @@ defmodule AshStrangler.Observation.Processor do
     %Postgrex.Result{rows: rows} =
       repo.query!(
         """
-        SELECT id, source_system, source_schema, source_table, operation, primary_key,
-               old_row, new_row, changed_columns, transaction_id, transaction_timestamp,
-               source_user, source_request_id, source_correlation_id, actor_confidence,
-               emitted_at
-          FROM legacy_change_events
-         WHERE source_schema = $1 AND source_table = $2 AND processed_at IS NULL
-         ORDER BY id
+        SELECT e.id, e.source_system, e.source_schema, e.source_table, e.operation,
+               e.primary_key, e.old_row, e.new_row, e.changed_columns, e.transaction_id,
+               e.transaction_timestamp, e.source_user, e.source_request_id,
+               e.source_correlation_id, e.actor_confidence, e.emitted_at,
+               to_jsonb(e) ->> 'traceparent'
+          FROM legacy_change_events AS e
+         WHERE e.source_schema = $1 AND e.source_table = $2 AND e.processed_at IS NULL
+         ORDER BY e.id
          LIMIT $3
            FOR UPDATE SKIP LOCKED
         """,
@@ -126,7 +130,8 @@ defmodule AshStrangler.Observation.Processor do
       :source_request_id,
       :source_correlation_id,
       :actor_confidence,
-      :emitted_at
+      :emitted_at,
+      :traceparent
     ]
 
     Enum.map(rows, fn row -> Map.new(Enum.zip(keys, row)) end)

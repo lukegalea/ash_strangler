@@ -12,6 +12,11 @@ defmodule AshStrangler.Context do
       AshStrangler.Context.set(Repo,
         [origin: :host, actor: user.id, correlation_id: correlation_id],
         fn -> Ash.create!(Contract, params) end)
+  `traceparent:` is the W3C trace context of the work (`00-<trace id>-<parent
+  id>-<flags>`). The trigger stores it on the event when it is well formed and
+  stores NULL otherwise, so a trace can run from the write through the ledger.
+  It is not attribution: it never makes `actor_confidence` `asserted`.
+
   The values travel in `ash_strangler.*` custom GUCs, set with
   `set_config(..., true)` — transaction-local, so they die with the
   transaction and cannot leak into a neighbour. The ledger trigger reads them
@@ -33,7 +38,8 @@ defmodule AshStrangler.Context do
     origin: "ash_strangler.origin",
     correlation_id: "ash_strangler.correlation_id",
     causation_id: "ash_strangler.causation_id",
-    actor: "ash_strangler.actor"
+    actor: "ash_strangler.actor",
+    traceparent: "ash_strangler.traceparent"
   ]
 
   def set(repo, opts, fun) when is_list(opts) and is_function(fun, 0) do
