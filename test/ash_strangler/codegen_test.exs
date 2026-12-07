@@ -452,6 +452,56 @@ defmodule AshStrangler.CodegenTest do
       assert up =~ String.trim_trailing(first.up)
     end
 
+    test "render/3 reverses a flagged addition the previous snapshot does not contain" do
+      attach!()
+
+      # The ledger's `traceparent` column: a statement whose whole `up` is an
+      # additive ALTER, declaring that its own `down` is the inverse. A
+      # migration over a snapshot that predates it must give the column back on
+      # the way down, or the rollback leaves the layer's schema changed.
+      previous =
+        AshStrangler.Test.LedgerUser
+        |> AshStrangler.Migration.statements()
+        |> Enum.reject(& &1[:reversible_addition?])
+        |> Enum.map(&{to_string(&1.name), &1.up})
+
+      source =
+        AshStrangler.Migration.render("Down.ReversibleAddition", [AshStrangler.Test.LedgerUser],
+          previous: %{AshStrangler.Test.LedgerUser => previous}
+        )
+
+      down = source |> String.split("def down do") |> List.last()
+
+      assert down =~
+               "ALTER TABLE IF EXISTS \"legacy_change_events\" DROP COLUMN IF EXISTS traceparent;"
+
+      # The restore still runs first: the column is dropped from a table the
+      # previous layer's render has just re-created, never from an absent one.
+      refute down =~ "DROP TABLE"
+      refute down =~ "DROP FUNCTION"
+    end
+
+    test "render/3 leaves a flagged addition alone when the snapshot already has it" do
+      attach!()
+
+      # The column was installed by an earlier migration: the previous layer's
+      # render is the whole restore, and dropping the column would take the
+      # trace context that earlier layer wrote.
+      previous =
+        AshStrangler.Test.LedgerUser
+        |> AshStrangler.Migration.statements()
+        |> Enum.map(&{to_string(&1.name), &1.up})
+
+      source =
+        AshStrangler.Migration.render("Down.InstalledAddition", [AshStrangler.Test.LedgerUser],
+          previous: %{AshStrangler.Test.LedgerUser => previous}
+        )
+
+      down = source |> String.split("def down do") |> List.last()
+
+      refute down =~ "DROP COLUMN"
+    end
+
     test "render/3 without :previous reverses the statements, as before" do
       attach!()
       source = AshStrangler.Migration.render("Down.Teardown", [@resource])

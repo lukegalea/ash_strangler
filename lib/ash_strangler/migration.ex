@@ -199,6 +199,15 @@ defmodule AshStrangler.Migration do
   A resource with no `:previous` entry is a first install: its `down` reverses
   its statements, which tears down the layer it created.
 
+  One exception to "nothing is dropped": a statement can declare
+  `reversible_addition?: true`, and then its own `down` is appended to `down`
+  when the statement is **not** in the previous snapshot — an addition this
+  migration made that the previous layer neither names nor reads. It is how a
+  column the package owns (the ledger's `traceparent`) is given back on a
+  rollback. A table never declares it: dropping one would destroy the events it
+  holds, and an owned table's added column does not, because its `down` is a
+  no-op (`AshStrangler.Sql.Additive`).
+
   The statement order `up` follows — view before the triggers attached to it,
   function before the trigger that executes it — is the dependency order, so
   `down` reverses it; since a trigger cannot outlive the view it is attached to
@@ -235,7 +244,8 @@ defmodule AshStrangler.Migration do
             # A previous migration already built this layer: restore it.
             # Forward order, because these are `up` statements, and the
             # renderer's dependency order already builds from scratch.
-            Enum.map(stored, fn {_name, up} -> up end)
+            Enum.map(stored, fn {_name, up} -> up end) ++
+              additions_to_reverse(statements(resource), stored)
         end
       end)
       |> Enum.uniq_by(&String.trim_trailing(&1))
@@ -266,6 +276,25 @@ defmodule AshStrangler.Migration do
     #{downs}  end
     end
     """
+  end
+
+  # A statement can declare `reversible_addition?: true`: its own `down` is the
+  # correct inverse of the *addition* it makes, and undoing it loses nothing the
+  # previous layer reads. That is a statement-level decision, not a diff
+  # heuristic — a table is not one, because dropping it destroys the events it
+  # holds, and an owned table's added column is not one when its `down` is a
+  # no-op (`AshStrangler.Sql.Additive`).
+  #
+  # Only a statement the previous snapshot does *not* already contain is this
+  # migration's addition to undo. One it contains was installed by an earlier
+  # migration, and the previous layer's render is all the restore it needs.
+  defp additions_to_reverse(statements, stored) do
+    stored_ups = MapSet.new(stored, fn {_name, up} -> String.trim_trailing(up) end)
+
+    for %{up: up} = statement <- statements,
+        Map.get(statement, :reversible_addition?, false),
+        not MapSet.member?(stored_ups, String.trim_trailing(up)),
+        do: statement.down
   end
 
   @doc """

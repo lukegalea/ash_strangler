@@ -361,7 +361,12 @@ defmodule AshStrangler.Sql.Ledger do
       %{
         name: :strangler_ledger_events_traceparent,
         up: traceparent_up(),
-        down: "ALTER TABLE IF EXISTS #{@events_table} DROP COLUMN IF EXISTS traceparent;"
+        down: "ALTER TABLE IF EXISTS #{@events_table} DROP COLUMN IF EXISTS traceparent;",
+        # The column is this statement's whole addition, and the previous
+        # render neither names it nor reads it: a migration over an existing
+        # snapshot drops it on the way down, so a rollback gives the layer back
+        # instead of leaving a column the layer it restored does not have.
+        reversible_addition?: true
       },
       %{
         name: :"strangler_ledger_#{schema}_#{table}_function",
