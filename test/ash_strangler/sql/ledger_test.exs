@@ -20,6 +20,41 @@ defmodule AshStrangler.Sql.LedgerTest.Legacy do
 
   resources do
     resource AshStrangler.Sql.LedgerTest.Legacy.Users
+    resource AshStrangler.Sql.LedgerTest.Legacy.Credentials
+  end
+end
+
+defmodule AshStrangler.Sql.LedgerTest.Legacy.Credentials do
+  @moduledoc """
+  A twin that carries the credential columns a ledger must not keep: the twin
+  needs them because a mapping reads one, which is exactly the case
+  `ledger_omit` exists for.
+
+  `salt` and `crypted_password` are not secret here — the fixture is about a
+  column the twin *does* carry and the image leaves out anyway.
+  """
+
+  use Ash.Resource,
+    domain: AshStrangler.Sql.LedgerTest.Legacy,
+    data_layer: AshPostgres.DataLayer,
+    extensions: [AshStrangler.Twin]
+
+  postgres do
+    table "credentials"
+    schema "legacy"
+    repo AshStrangler.Sql.LedgerTestRepo
+    migrate? false
+  end
+
+  attributes do
+    attribute :id, :integer, primary_key?: true, allow_nil?: false
+    attribute :login, :string
+    attribute :salt, :string
+    attribute :crypted_password, :string
+  end
+
+  actions do
+    defaults [:read]
   end
 end
 
@@ -170,6 +205,50 @@ defmodule AshStrangler.Sql.LedgerTest.NotifyOnlyUser do
   end
 end
 
+defmodule AshStrangler.Sql.LedgerTest.OmittedUser do
+  @moduledoc """
+  `ledger?` with `ledger_omit`: the row image leaves the credential columns
+  out entirely.
+
+  One entry is a legacy column name and the other a twin attribute, which are
+  the same thing here and therefore test both spellings of the same resolution.
+  """
+
+  @namespace "6b1e8b2c-6f6d-4a4a-9f1a-5b0e0d3c4a71"
+
+  use Ash.Resource,
+    domain: nil,
+    validate_domain_inclusion?: false,
+    data_layer: AshPostgres.DataLayer,
+    extensions: [AshStrangler.Resource]
+
+  postgres do
+    table "omitted"
+    schema "strangler"
+    repo AshStrangler.Sql.LedgerTestRepo
+    migrate? false
+  end
+
+  attributes do
+    attribute :id, :uuid, primary_key?: true, allow_nil?: false, writable?: false
+    attribute :login, :string, public?: true
+  end
+
+  strangler do
+    phase :read_from_legacy
+
+    source AshStrangler.Sql.LedgerTest.Legacy.Credentials do
+      notify? true
+      ledger?(true)
+      ledger_omit([:salt, :crypted_password])
+      notify_channel "ledger_omit_test_channel"
+
+      key :id, from: :id, strategy: {:uuid_v5, namespace: @namespace}
+      map :login, from: :login
+    end
+  end
+end
+
 defmodule AshStrangler.Sql.LedgerTest do
   @moduledoc """
   Golden-SQL tests for the change ledger -- no database, no live connection,
@@ -186,7 +265,13 @@ defmodule AshStrangler.Sql.LedgerTest do
   use ExUnit.Case, async: true
 
   alias AshStrangler.Sql.{Ledger, Notify}
-  alias AshStrangler.Sql.LedgerTest.{AlsoLedgeredUser, LedgeredUser, NotifyOnlyUser}
+
+  alias AshStrangler.Sql.LedgerTest.{
+    AlsoLedgeredUser,
+    LedgeredUser,
+    NotifyOnlyUser,
+    OmittedUser
+  }
 
   @table ~s("legacy_change_events")
 
@@ -443,6 +528,56 @@ defmodule AshStrangler.Sql.LedgerTest do
       assert source
              |> String.split("CREATE OR REPLACE TRIGGER \"strangler_ledger_legacy_users\"")
              |> length() == 2
+    end
+  end
+
+  describe "ledger_omit" do
+    setup do
+      statements = Ledger.build(OmittedUser)
+
+      {:ok,
+       statements: statements,
+       function:
+         Enum.find(statements, &(&1.name == :strangler_ledger_legacy_credentials_function))}
+    end
+
+    test "leaves the named columns out of the image, key and all", %{statements: statements} do
+      # No key, not `NULL`: `refute =~` over every statement is stronger than
+      # checking `jsonb_build_object`, because it also catches a column that
+      # crept back in through a second rendering of the image.
+      sql = Enum.map_join(statements, "\n", & &1.up)
+
+      refute sql =~ "salt"
+      refute sql =~ "crypted_password"
+
+      # The mechanism is the image list, not a rewrite of the SQL: the omitted
+      # columns never reach `jsonb_build_object`.
+      assert Ledger.image_columns(OmittedUser) == ["id", "login"]
+    end
+
+    test "keeps every other column, on OLD and NEW, for all three branches", %{
+      function: function
+    } do
+      up = function.up
+
+      # DELETE: an OLD image. INSERT: a NEW image. UPDATE: both. A column that
+      # vanished from one branch would leave `changed_columns` comparing a
+      # missing key to nothing.
+      assert up =~ ~s|'id', OLD."id"|
+      assert up =~ ~s|'login', OLD."login"|
+      assert up =~ ~s|'id', NEW."id"|
+      assert up =~ ~s|'login', NEW."login"|
+    end
+
+    test "the image built from the declaration and the one in the SQL agree", %{
+      function: function
+    } do
+      # One source of truth: `image_columns/1` is what the function renders, so
+      # a drift between them is a drift between this assertion and the last.
+      for column <- Ledger.image_columns(OmittedUser) do
+        assert function.up =~ ~s|'#{column}', OLD."#{column}"|
+        assert function.up =~ ~s|'#{column}', NEW."#{column}"|
+      end
     end
   end
 

@@ -223,6 +223,7 @@ defmodule AshStrangler.Source do
     backfill_interlock?: false,
     notify?: false,
     ledger?: false,
+    ledger_omit: [],
     observers: [],
     mappings: [],
     extensions: [],

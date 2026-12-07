@@ -835,6 +835,30 @@ defmodule AshStrangler.Dsl do
         removing it is a migration against the old system, not a flag flip.
         """
       ],
+      ledger_omit: [
+        type: {:list, :atom},
+        default: [],
+        doc: """
+        Legacy columns the ledger's row image (`old_row`/`new_row`) leaves out
+        entirely -- no key, not `NULL` -- on every operation.
+
+        The image is already the twin's columns rather than `to_jsonb(OLD)`, so a
+        column the twin declares secret is never in it. This is for the columns
+        the twin must carry (a mapping reads them) but the ledger must not keep a
+        permanent copy of: a credential digest, a remember-me or invite token, an
+        activation code. Omitting is stronger than nulling — `new_row` has no
+        `"salt"` key at all, so a drain cannot read the value even by asking.
+
+        Entries name legacy columns, or twin attributes whose `source:` renames
+        one; both resolve to the column the trigger reads. A column the relation
+        does not carry is refused at compile time: a typo would otherwise omit
+        nothing and keep the very value the entry was written to remove.
+
+        `changed_columns` is computed from `new_row`, so an omitted column cannot
+        appear there either. Requires `ledger? true` — there is no image to leave
+        a column out of otherwise.
+        """
+      ],
       backfill_interlock?: [
         type: :boolean,
         default: false,

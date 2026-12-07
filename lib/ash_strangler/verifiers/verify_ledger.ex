@@ -29,6 +29,13 @@ defmodule AshStrangler.Verifiers.VerifyLedger do
       resource's own columns, and one named like a legacy secret is refused
       rather than trusted to be harmless.
 
+    * a `ledger_omit` entry that names no column the row image carries. A typo
+      there omits nothing, and omitting nothing is the one failure mode the
+      option exists to prevent: the credential the entry named stays in every
+      event row. Checked against the image *before* the omission is applied,
+      so naming a column twice — or naming one already left out — is accepted,
+      while a name the relation does not have is refused.
+
   ## What this verifier does NOT check, and why it cannot
 
   "Only one ledger table per legacy relation" is not checked here because it
@@ -61,6 +68,7 @@ defmodule AshStrangler.Verifiers.VerifyLedger do
     with %AshStrangler.Source{ledger?: true} = source <- AshStrangler.Info.source(dsl),
          :ok <- require_notify(dsl, source),
          :ok <- require_triggerable_phase(dsl),
+         :ok <- require_known_omissions(dsl),
          :ok <- refuse_secret_image(dsl) do
       :ok
     else
@@ -119,6 +127,34 @@ defmodule AshStrangler.Verifiers.VerifyLedger do
            Every ledger row is a copy of the image, kept until it is drained and
            often long after. A secret has no business in it. Rename or drop the
            column from the image, or turn `ledger?` off for this resource.
+           """
+         )}
+    end
+  end
+
+  defp require_known_omissions(dsl) do
+    case AshStrangler.Sql.Ledger.unknown_omissions(dsl) do
+      [] ->
+        :ok
+
+      unknown ->
+        {:error,
+         Spark.Error.DslError.exception(
+           module: Verifier.get_persisted(dsl, :module),
+           path: [:strangler, :source, :ledger_omit],
+           message: """
+           `ledger_omit` names #{Enum.map_join(unknown, ", ", &"`#{&1}`")}, which
+           the ledger's row image does not carry.
+
+           The image would omit nothing, so the value this entry was written to
+           remove would be kept — in every event row, for as long as the ledger
+           holds it. That is the wrong way for a typo to fail.
+
+           The image carries:
+           #{Enum.map_join(AshStrangler.Sql.Ledger.declared_image_columns(dsl), ", ", &"`#{&1}`")}
+
+           Name one of those (a legacy column, or the twin attribute whose
+           `source:` renames it), or drop the entry.
            """
          )}
     end
