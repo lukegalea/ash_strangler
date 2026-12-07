@@ -56,6 +56,7 @@ spark_locals_without_parens = [
   kind: 2,
   kind: 3,
   ledger?: 1,
+  ledger_omit: 1,
   legacy: 1,
   legacy: 2,
   legacy_only: 1,

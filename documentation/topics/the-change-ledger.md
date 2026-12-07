@@ -148,6 +148,39 @@ write and neither can the trigger. It is the same limitation the
 `on_update: :changed_columns` option documents for the `INSTEAD OF` path, seen
 from the other side.
 
+### What the image must not keep
+
+The image is the twin's columns, so a column the twin declares secret is never
+in it. But a twin must sometimes carry a column a *mapping* reads while the
+ledger still must not keep a copy of it — restful_authentication's
+`crypted_password` and `salt`, a remember-me or activation token. Every event
+row is a copy of the image, kept until it is drained and often long after, so
+those columns are named in `ledger_omit`:
+
+```elixir
+source MyApp.Legacy.Users do
+  notify? true
+  ledger? true
+  ledger_omit [:crypted_password, :salt, :remember_token,
+               :remember_token_expires_at, :activation_code]
+  ...
+end
+```
+
+The generated `jsonb_build_object` leaves them out **entirely** — no key, not
+`NULL` — for `OLD` and `NEW`, on insert, update and delete. `changed_columns`
+is built from `new_row`, so an omitted column cannot surface there either, and
+nothing downstream can recover the value from the ledger. Entries name legacy
+columns (or twin attributes whose `source:` renames one); a column the relation
+does not carry is a compile error, because a typo would omit nothing and keep
+exactly the value the entry was written to remove.
+
+Changing `ledger_omit` rewrites the trigger function, so `mix ash.codegen`
+emits a migration for it. Rolling that migration back re-runs the previous
+layer's render, which is the image as it was — **including the columns the new
+render omits**. Rollback is not a redaction; rows already written keep what
+they hold either way.
+
 ---
 
 ## Why the table is infrastructure, not a resource

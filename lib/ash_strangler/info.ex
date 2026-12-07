@@ -264,6 +264,21 @@ defmodule AshStrangler.Info do
   def ledger?(resource), do: match?(%{ledger?: true}, source(resource))
 
   @doc """
+  The legacy columns `ledger_omit` leaves out of the ledger's row image.
+
+  As declared: `AshStrangler.Sql.Ledger.omitted_columns/1` resolves an entry to
+  the column the relation spells, and `AshStrangler.Verifiers.VerifyLedger`
+  refuses an entry that names none.
+  """
+  @spec ledger_omit(Spark.Dsl.t() | Ash.Resource.t()) :: [atom()]
+  def ledger_omit(resource) do
+    case source(resource) do
+      %{ledger_omit: omit} -> List.wrap(omit)
+      _ -> []
+    end
+  end
+
+  @doc """
   The observation consumers declared on the source, in declaration order.
 
   Each must implement the `AshStrangler.Observer` behaviour (the DSL's

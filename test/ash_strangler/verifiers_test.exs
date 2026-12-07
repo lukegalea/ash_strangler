@@ -1041,6 +1041,57 @@ defmodule AshStrangler.VerifiersTest do
       """)
     end
 
+    test "refuses `ledger_omit` naming a column the row image does not carry" do
+      message =
+        assert_rejected_by(
+          Verifiers.VerifyLedger,
+          """
+          attributes do
+            attribute :id, :uuid, primary_key?: true, allow_nil?: false, writable?: false
+            attribute :email, :string, public?: true
+          end
+
+          strangler do
+            phase :read_from_legacy
+            source #{@twin} do
+              #{@key}
+              notify? true
+              ledger? true
+              ledger_omit [:pasword_digest]
+              map :email, from: :email
+            end
+          end
+          """,
+          "row image does not carry"
+        )
+
+      # The failure is named with the misspelling and the columns it could have
+      # meant: a typo omits nothing, and omitting nothing is the whole exposure
+      # the option exists to close.
+      assert message =~ "pasword_digest"
+      assert message =~ "`email`"
+    end
+
+    test "accepts `ledger_omit` naming columns the twin carries" do
+      assert_accepted("""
+      attributes do
+        attribute :id, :uuid, primary_key?: true, allow_nil?: false, writable?: false
+        attribute :email, :string, public?: true
+      end
+
+      strangler do
+        phase :read_from_legacy
+        source #{@twin} do
+          #{@key}
+          notify? true
+          ledger? true
+          ledger_omit [:login_attempts, :dollars]
+          map :email, from: :email
+        end
+      end
+      """)
+    end
+
     test "ACCEPTS `ledger?` past cutover -- the trigger follows the owned table" do
       # v0.4.0 correction: in :read_from_new the legacy relation is the reverse
       # view, but the ledger trigger targets the OWNED table (the view's

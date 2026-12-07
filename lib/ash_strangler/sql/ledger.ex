@@ -135,6 +135,13 @@ defmodule AshStrangler.Sql.Ledger do
   cannot copy them into this table. `AshStrangler.Verifiers.VerifyLedger`
   refuses a ledger whose image would name a declared secret anyway.
 
+  A twin must sometimes carry a column a mapping reads, yet the ledger must
+  not keep a copy of it for as long as the event row lives. `ledger_omit` names
+  those columns, and the image leaves them out **entirely** — no key, not
+  `NULL` — on both `OLD` and `NEW`, so nothing downstream can recover the
+  value from the ledger at all. `changed_columns` is built from `new_row`, so an
+  omitted column cannot surface there either.
+
   ## A ledger failure never fails the legacy write
 
   Everything after the trigger's first line runs inside a plpgsql
@@ -188,10 +195,24 @@ defmodule AshStrangler.Sql.Ledger do
   In `:read_from_new` the trigger sits on the resource's own table, so the
   image is its stored attributes' columns; in every other phase it is the
   twin's columns. Either way it is a list taken from a declaration, so a
-  secret column, which the twin does not carry, is not in it.
+  secret column, which the twin does not carry, is not in it — and neither is
+  a column the source names in `ledger_omit`.
   """
   @spec image_columns(Ash.Resource.t() | Spark.Dsl.t()) :: [String.t()]
   def image_columns(resource_or_dsl) do
+    omitted = omitted_columns(resource_or_dsl)
+    Enum.reject(declared_image_columns(resource_or_dsl), &(&1 in omitted))
+  end
+
+  @doc """
+  The image before `ledger_omit` is applied.
+
+  `ledger_omit` is validated against this list: an entry that names nothing here
+  is a typo, and a typo omits nothing. `unknown_omissions/1` is the read the
+  verifier makes.
+  """
+  @spec declared_image_columns(Ash.Resource.t() | Spark.Dsl.t()) :: [String.t()]
+  def declared_image_columns(resource_or_dsl) do
     if Info.strangler_phase!(resource_or_dsl) == :read_from_new do
       resource_or_dsl
       |> Ash.Resource.Info.attributes()
@@ -199,6 +220,78 @@ defmodule AshStrangler.Sql.Ledger do
     else
       twin = Info.twin(resource_or_dsl)
       Enum.map(Twin.columns(twin), &Twin.column!(twin, &1))
+    end
+  end
+
+  @doc """
+  The row-image columns `ledger_omit` leaves out, as the relation spells them.
+
+  An entry is a legacy column name or a twin attribute name; both resolve to
+  the column the trigger reads, the same resolution every other read of a
+  legacy column goes through. `[]` when nothing was declared.
+
+  Raises `ArgumentError` for an entry that names no column. A verifier reports
+  that at compile time with the module and the DSL path; this is the same
+  refusal from the generator, which must never quietly keep a value an author
+  asked it to leave out.
+  """
+  @spec omitted_columns(Ash.Resource.t() | Spark.Dsl.t()) :: [String.t()]
+  def omitted_columns(resource_or_dsl) do
+    resource_or_dsl
+    |> Info.ledger_omit()
+    |> Enum.map(fn atom ->
+      column_for(resource_or_dsl, atom) ||
+        raise ArgumentError,
+              "`ledger_omit` names #{inspect(atom)}, which is not a column of " <>
+                "#{inspect(Info.twin(resource_or_dsl) || resource_or_dsl)}: " <>
+                Enum.join(declared_image_columns(resource_or_dsl), ", ")
+    end)
+  end
+
+  @doc """
+  The `ledger_omit` entries that name no column the relation carries.
+
+  Read by `AshStrangler.Verifiers.VerifyLedger`, which turns it into a DSL
+  error at the option's own path rather than at generation time.
+  """
+  @spec unknown_omissions(Ash.Resource.t() | Spark.Dsl.t()) :: [atom()]
+  def unknown_omissions(resource_or_dsl) do
+    declared = declared_image_columns(resource_or_dsl)
+
+    resource_or_dsl
+    |> Info.ledger_omit()
+    |> Enum.reject(&(column_for(resource_or_dsl, &1) in declared))
+  end
+
+  # A `ledger_omit` entry, as the column the trigger reads. Either spelling is
+  # accepted because both are already vocabulary here: `Twin.column!/2` maps an
+  # attribute to its `source:`, and the image is the legacy column names.
+  defp column_for(resource_or_dsl, atom) do
+    declared = declared_image_columns(resource_or_dsl)
+    attribute = attribute_column(resource_or_dsl, atom)
+
+    cond do
+      to_string(atom) in declared -> to_string(atom)
+      attribute in declared -> attribute
+      true -> nil
+    end
+  end
+
+  defp attribute_column(resource_or_dsl, atom) do
+    if Info.strangler_phase!(resource_or_dsl) == :read_from_new do
+      stored_column(resource_or_dsl, atom)
+    else
+      case Info.twin(resource_or_dsl) do
+        nil -> nil
+        twin -> stored_column(twin, atom)
+      end
+    end
+  end
+
+  defp stored_column(resource, atom) do
+    case Ash.Resource.Info.attribute(resource, atom) do
+      nil -> nil
+      %{source: source, name: name} -> to_string(source || name)
     end
   end
 
