@@ -230,7 +230,7 @@ The verifiers under `AshStrangler.Facade.Verifiers`:
 down, one `%AshStrangler.Facade.Hop{}` per hop: `kind` (`:facade`,
 `:strangled` or `:owned`), the hop's `resource`, its `source`, its `dataset`
 (the Postgres database, schema and table of the hop's rows — `nil` for a
-facade, which has no storage), the hop's `mapping_version`, and its `edges`
+facade, which has no storage), its `relation`, the hop's `mapping_version`, and its `edges`
 (`AshStrangler.Lineage.Edge` structs, classified by the same code that draws a
 strangled mapping). A facade over a facade adds a hop per facade; a strangled
 source adds a hop hashed with `AshStrangler.MappingVersion.hash/1`; an owned
@@ -245,6 +245,33 @@ AshStrangler.Facade.Info.hops(MyApp.WorkItemRow)
 #  %Hop{kind: :facade, resource: MyApp.WorkItem, source: MyApp.Task, ...},
 #  %Hop{kind: :owned, resource: MyApp.Task, source: nil, ...}]
 ```
+
+### A chain that starts below a facade
+
+`AshStrangler.Facade.Hop.chain/1` also starts at a strangled resource or an
+owned resource (one with a Postgres data layer and no strangler declaration).
+The chain of such a resource is the tail of the chain of a facade over it:
+
+```elixir
+AshStrangler.Facade.Hop.chain(MyApp.LegacyUser)
+# [%Hop{kind: :strangled, resource: MyApp.LegacyUser, ...}]
+```
+
+A module that is not a resource, a resource that is neither a facade nor
+strangled nor Postgres-backed, and a Postgres resource whose declaration lacks
+its repo or table (or declares an empty schema) return
+`{:error, {:not_a_resource, term}}`, `{:error, {:no_hop_source, resource}}` and
+`{:error, {:incomplete_relation, resource, gap}}`. A hop is never guessed.
+
+### Relation and dataset
+
+A hop's `dataset` reads the repo's configuration, so it names the host, port
+and database of one deployment. Its `relation` is
+`%{repo: module, schema: String.t(), table: String.t()}`, read from the
+declarations alone (a schema the resource does not declare is `"public"`), so
+it is the same on every machine and can be written to a file generated from
+code. `AshStrangler.Facade.Hop.relation/1` returns it for one resource as
+`{:ok, relation}`; a facade hop, which has no storage, carries `nil`.
 
 ## Where a value came from
 
