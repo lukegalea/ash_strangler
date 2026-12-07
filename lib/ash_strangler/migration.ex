@@ -169,27 +169,77 @@ defmodule AshStrangler.Migration do
     do: AshStrangler.Twin.twin?(resource) and AshStrangler.Twin.watch(resource) != nil
 
   @doc """
-  Renders an Ecto migration module for the given resources.
+  Like `render/3` with no options: every covered resource tears its whole
+  compatibility layer down in `down`.
 
-  `down` reverses the statement order, since a trigger cannot outlive the view
-  it is attached to and a function cannot be dropped before the trigger that
-  executes it. That is a luxury the `custom_statements` path did not have —
-  it runs every `down` before every `up`, in list order, which is why those
-  statements had to be individually order-independent.
+  Prefer `render/3` with `:previous` when the resource already has a snapshot.
   """
   @spec render(String.t(), [Ash.Resource.t()]) :: String.t()
-  def render(module_name, resources) do
+  def render(module_name, resources), do: render(module_name, resources, [])
+
+  @doc """
+  Renders an Ecto migration module for the given resources.
+
+  ## `down`
+
+  For a resource listed in `opts[:previous]` — a map of resource to its stored
+  snapshot statements, `[{name, up}]` as `AshStrangler.Codegen` records them —
+  `down` **re-runs the previous layer's statements in forward order** instead of
+  reversing `up`. The statements are idempotent (`CREATE OR REPLACE`,
+  `IF NOT EXISTS`), so executing the previous render again puts the layer the
+  earlier migration built back in force, and nothing is dropped: the migration
+  was generated *because* a previous migration already ran against this
+  database, so a statement-level reversal would destroy objects the layer
+  already owns (a ledger table holding events, for instance) — and where the
+  snapshot disagrees with a hand-written earlier migration, a diff-derived drop
+  would drop a table that exists and must survive. Objects the newer render
+  added beyond the previous one stay put; they are inert once the previous
+  layer is restored.
+
+  A resource with no `:previous` entry is a first install: its `down` reverses
+  its statements, which tears down the layer it created.
+
+  The statement order `up` follows — view before the triggers attached to it,
+  function before the trigger that executes it — is the dependency order, so
+  `down` reverses it; since a trigger cannot outlive the view it is attached to
+  and a function cannot be dropped before the trigger that executes it. That is
+  a luxury the `custom_statements` path did not have — it runs every `down`
+  before every `up`, in list order, which is why those statements had to be
+  individually order-independent.
+  """
+  @spec render(String.t(), [Ash.Resource.t()], keyword()) :: String.t()
+  def render(module_name, resources, opts) do
+    previous = Keyword.get(opts, :previous, %{})
+
     # `uniq_by` the SQL rather than the name: resources sharing a schema each
     # emit the same `CREATE SCHEMA IF NOT EXISTS`, and a statement whose text is
     # byte-identical to one already in the list cannot do anything the first did
-    # not. Applied before the reverse so `down` stays the exact mirror of `up`.
+    # not. Applied before the reversal so `down` stays the exact mirror of `up`
+    # where `down` reverses.
     statements =
       resources
       |> Enum.flat_map(&statements/1)
       |> Enum.uniq_by(& &1.up)
 
     ups = Enum.map_join(statements, "\n", &render_execute(&1.up))
-    downs = statements |> Enum.reverse() |> Enum.map_join("\n", &render_execute(&1.down))
+
+    downs =
+      resources
+      |> Enum.flat_map(fn resource ->
+        case Map.get(previous, resource) do
+          nil ->
+            # First install for this resource: mirror `up` exactly.
+            statements(resource) |> Enum.reverse() |> Enum.map(& &1.down)
+
+          stored ->
+            # A previous migration already built this layer: restore it.
+            # Forward order, because these are `up` statements, and the
+            # renderer's dependency order already builds from scratch.
+            Enum.map(stored, fn {_name, up} -> up end)
+        end
+      end)
+      |> Enum.uniq_by(&String.trim_trailing(&1))
+      |> Enum.map_join("\n", &render_execute(&1))
 
     """
     defmodule #{module_name} do

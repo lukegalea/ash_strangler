@@ -60,6 +60,23 @@ defmodule AshStrangler.Codegen do
     * `--dev` — refused while anything is pending, and a no-op when clean; see
       "Why there is no `--dev`" below.
 
+  ## What a migration over an existing layer reverses to
+
+  When a covered resource already has a snapshot, its migration was preceded by
+  another strangler migration against the same database, so its `down` cannot
+  tear the layer down — above a host's reversibility floor that would break
+  every later rollback with `schema "strangler" does not exist`, and a ledger
+  table holding real events must survive. So the generated `down` **re-runs the
+  committed snapshot's statements** — the previous layer's render, forward, all
+  idempotent — instead of reversing the new statements. Nothing is dropped:
+  objects the new render added beyond the previous one stay put, inert once the
+  previous layer is restored, and where a snapshot disagrees with a hand-written
+  earlier migration (so the diff calls an existing table "added"), the table
+  still survives, because the down never derives a drop from the diff. Only a
+  resource with no snapshot — a first install — gets the statement-reversing
+  `down` that removes what it created. See
+  `AshStrangler.Migration.render/3` and `AshStrangler.Codegen.stored/1`.
+
   ## Why there is no `--dev`
 
   AshPostgres's dev mode exists so its final named run can roll the dev
@@ -428,6 +445,40 @@ defmodule AshStrangler.Codegen do
     end
   end
 
+  @doc """
+  The statements a resource's committed snapshot holds, as `{name, up}` pairs,
+  or `:none` when there is no readable snapshot yet.
+
+  `AshStrangler.Migration.render/3` takes these as `:previous`: a migration
+  written over an existing layer restores this render in `down` instead of
+  tearing the layer down. See that function's documentation.
+  """
+  @spec stored(module()) :: {:ok, [{String.t(), String.t()}]} | :none
+  def stored(resource) do
+    ensure_app_config()
+
+    case read_snapshot(snapshot_path(resource)) do
+      {:ok, stored} -> {:ok, stored}
+      _error -> :none
+    end
+  end
+
+  # Snapshot paths come from compiled resource module names and the project's
+  # own priv/ directory; see write_snapshots!/1.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp previous_map(resources) do
+    root = snapshot_root()
+
+    Map.new(resources, fn resource ->
+      case read_snapshot(snapshot_path(root, resource)) do
+        {:ok, stored} -> {resource, stored}
+        _error -> {resource, :none}
+      end
+    end)
+    |> Enum.reject(fn {_resource, stored} -> stored == :none end)
+    |> Map.new()
+  end
+
   # One migration per repo: a migration is executed by one repo, so DDL for
   # another repo's schemas does not belong in it. The migration carries the
   # FULL current render of its group, not only the pending statements — every
@@ -452,7 +503,9 @@ defmodule AshStrangler.Codegen do
     suffix = migration_suffix()
 
     module_name = "#{inspect(repo)}.Migrations.#{Macro.camelize("#{name}_#{suffix}")}"
-    source = AshStrangler.Migration.render(module_name, resources)
+
+    source =
+      AshStrangler.Migration.render(module_name, resources, previous: previous_map(resources))
 
     File.mkdir_p!(dir)
     path = Path.join(dir, "#{version}_#{name}_#{suffix}.exs")

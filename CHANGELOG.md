@@ -17,6 +17,24 @@ Require ash 3.39.1 and update dependencies so `mix hex.audit` is clean: ash (EEF
 
 Requires Elixir 1.20 or later.
 
+### Bug Fixes
+
+- **A migration written for a resource that already has a snapshot reverses to the previous
+  layer instead of tearing it down.** `mix ash.codegen <name>` (and
+  `mix ash_strangler.gen.migration`) used to render `down` as the exact reverse of `up` for
+  every resource, so a resource whose layer an earlier migration had already built rolled
+  back to `DROP SCHEMA "strangler"`, dropping the compatibility view, the extension store
+  and the ledger table with everything in them — which failed every later rollback with
+  `schema "strangler" does not exist` above a reversibility floor, and destroyed ledger
+  events. Now a resource with a committed snapshot (read through the new
+  `AshStrangler.Codegen.stored/1`) gets a `down` that re-runs the snapshot's statements —
+  the previous layer's render, forward, all idempotent — so the earlier migration's layer is
+  back in force and nothing is dropped: objects the newer render added beyond the previous
+  one stay put, inert once the previous layer is restored, and where a snapshot disagrees
+  with a hand-written earlier migration, a table the diff calls "added" still survives,
+  because the down never derives a drop from the diff. Only a resource with no snapshot — a
+  first install — keeps the tear-down `down`. Pinned by tests in `codegen_test.exs`.
+
 ### Features
 
 - **A hop chain can start at a strangled or owned resource, and a hop names
