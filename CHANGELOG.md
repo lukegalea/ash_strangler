@@ -19,6 +19,19 @@ Requires Elixir 1.20 or later.
 
 ### Features
 
+- **A hop chain can start at a strangled or owned resource, and a hop names
+  its relation without a deployment.** `AshStrangler.Facade.Hop.chain/1`
+  accepts a strangled resource or an owned Postgres resource and returns its
+  hop; the chain is the tail of the chain of a facade over it. A module that is
+  not a resource, a resource that is neither a facade nor strangled nor
+  Postgres-backed, and a Postgres resource whose declaration lacks its repo or
+  table (or declares an empty schema) return an error tuple, where
+  `chain/1` over a non-facade used to return a wrong `:facade` hop. Each hop
+  has a new `relation` field, `%{repo: module, schema: String.t(), table:
+  String.t()}`, read from declarations only, never from `repo.config/0`
+  (`nil` on a facade hop and over storage that is not Postgres); a schema the
+  resource does not declare is `"public"`. `AshStrangler.Facade.Hop.relation/1`
+  returns it for one resource. `dataset` is unchanged. Closes #77.
 - **A visibility probe.** `use AshStrangler.Visibility, repo: Repo, kinds:
   [...]` defines `visible/4`, `kinds/0` and `explain/4`. A kind whose
   resource is in a shared-row phase (`:read_from_legacy`, `:dual_write`,

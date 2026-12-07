@@ -216,7 +216,7 @@ defmodule AshStrangler.Facade.Info do
   owned source ends the chain; a facade source adds its own `:facade` hop and
   the chain continues through it — read hop by hop.
   """
-  @spec hops(module() | Spark.Dsl.t()) :: [Hop.t()]
+  @spec hops(module() | Spark.Dsl.t()) :: [Hop.t()] | {:error, Hop.reason()}
   def hops(resource_or_dsl), do: Hop.chain(resource_or_dsl)
 
   # Matched as atoms rather than module references: ash_events is an optional
