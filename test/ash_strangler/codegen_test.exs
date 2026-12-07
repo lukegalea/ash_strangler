@@ -358,6 +358,113 @@ defmodule AshStrangler.CodegenTest do
     end
   end
 
+  describe "a migration over an existing snapshot" do
+    test "the generated down restores the previous layer instead of tearing it down" do
+      attach!()
+
+      # A snapshot from an earlier migration, holding a body the current render
+      # no longer produces — the marker only exists in the stored (previous)
+      # render, so its presence in `down` proves the previous layer is what gets
+      # restored.
+      root =
+        doctored_root(fn doc ->
+          update_in(doc, ["statements", Access.at(0), "up"], &(&1 <> "\n-- older body"))
+        end)
+
+      with_codegen_config!(root)
+      with_repo_priv!(root)
+
+      capture_io(fn -> Codegen.codegen(["--name", "reshape_legacy"]) end)
+
+      [path] =
+        Path.wildcard(Path.join(root, "repo_priv/migrations/*_reshape_legacy_strangler.exs"))
+
+      source = File.read!(path)
+      down = source |> String.split("def down do") |> List.last()
+
+      assert down =~ "-- older body"
+      # Nothing is torn down: no schema drop, no owned-table drop, no ledger
+      # drop, no trigger-function drop. (A `DROP VIEW` may legitimately appear
+      # inside a restored reshape guard, which conditionally rebuilds the view.)
+      refute down =~ "DROP SCHEMA"
+      refute down =~ "DROP TABLE"
+      refute down =~ "DROP FUNCTION"
+      refute down =~ "DROP TRIGGER"
+
+      # The up half still carries the current render.
+      up = source |> String.split("def down do") |> List.first()
+      first = Codegen.rendered()[@resource] |> List.first()
+      assert up =~ String.trim_trailing(first.up)
+    end
+
+    test "a first install (no snapshot) keeps the tear-down down" do
+      attach!()
+      root = tmp_root()
+      with_codegen_config!(root)
+      with_repo_priv!(root)
+
+      capture_io(fn -> Codegen.codegen(["--name", "install_layer"]) end)
+
+      [path] =
+        Path.wildcard(Path.join(root, "repo_priv/migrations/*_install_layer_strangler.exs"))
+
+      down = File.read!(path) |> String.split("def down do") |> List.last()
+
+      assert down =~ "DROP SCHEMA"
+
+      # No snapshot existed before this run, so nothing of a previous layer
+      # could be restored: the down is the mirror of what up created.
+      first = Codegen.rendered()[@resource] |> List.first()
+      refute down =~ String.trim_trailing(first.up) <> "\n-- older body"
+    end
+
+    test "stored/1 reads the committed snapshot and reports none before it" do
+      attach!()
+      root = tmp_root()
+      with_codegen_config!(root)
+
+      assert Codegen.stored(@resource) == :none
+
+      Codegen.write_snapshots!(snapshot_root: root)
+      {:ok, stored} = Codegen.stored(@resource)
+
+      assert stored ==
+               Codegen.rendered()[@resource]
+               |> Enum.map(&{to_string(&1.name), String.trim_trailing(&1.up)})
+    end
+
+    test "render/3 with :previous restores the stored statements in down" do
+      attach!()
+      previous_up = "SELECT 'the previous layer' AS marker;"
+
+      source =
+        AshStrangler.Migration.render("Down.Previous", [@resource],
+          previous: %{@resource => [{"old_statement", previous_up}]}
+        )
+
+      down = source |> String.split("def down do") |> List.last()
+      assert down =~ previous_up
+      refute down =~ "DROP VIEW"
+
+      # The up half is untouched by :previous.
+      up = source |> String.split("def down do") |> List.first()
+      first = Codegen.rendered()[@resource] |> List.first()
+      assert up =~ String.trim_trailing(first.up)
+    end
+
+    test "render/3 without :previous reverses the statements, as before" do
+      attach!()
+      source = AshStrangler.Migration.render("Down.Teardown", [@resource])
+
+      down = source |> String.split("def down do") |> List.last()
+      assert down =~ "DROP VIEW"
+
+      ups = Codegen.rendered()[@resource]
+      last_down = ups |> List.last() |> Map.fetch!(:down)
+      assert down =~ String.trim_trailing(last_down)
+    end
+  end
+
   describe "mix ash_strangler.gen.migration" do
     test "refreshes the snapshots of the resources it writes when the domain attaches" do
       attach!()

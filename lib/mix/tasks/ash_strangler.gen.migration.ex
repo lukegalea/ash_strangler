@@ -106,7 +106,18 @@ defmodule Mix.Tasks.AshStrangler.Gen.Migration do
   defp generate(resources, opts) do
     name = opts[:name] || "add_strangler_compatibility"
     module_name = "#{repo(opts) |> inspect()}.Migrations.#{Macro.camelize(name)}"
-    source = AshStrangler.Migration.render(module_name, resources)
+
+    previous =
+      Map.new(resources, fn resource ->
+        case AshStrangler.Codegen.stored(resource) do
+          {:ok, stored} -> {resource, stored}
+          :none -> {resource, nil}
+        end
+      end)
+      |> Enum.reject(fn {_resource, stored} -> is_nil(stored) end)
+      |> Map.new()
+
+    source = AshStrangler.Migration.render(module_name, resources, previous: previous)
 
     if opts[:dry_run] do
       Mix.shell().info(source)
