@@ -77,9 +77,17 @@ defmodule AshStrangler.Inversion do
   resolved for it.
   """
   @spec arms(module() | plan(), String.t()) :: [arm()]
-  def arms(union, tenant_id) when is_atom(union), do: arms(plan(union), tenant_id)
+  def arms(%{owned: _} = plan, tenant_id), do: arms_of(plan, tenant_id)
+  def arms(union, tenant_id) when is_atom(union), do: arms_of(plan(union), tenant_id)
 
-  def arms(%{owned: owned, branches: branches}, tenant_id) when is_binary(tenant_id) do
+  @doc """
+  The arms of `plan`, without reading the union: the pure half of `arms/2`.
+
+  Every branch that decodes `tenant_id`, in the union's order, then the owned branch with
+  `:original`. A branch whose kind does not decode contributes nothing.
+  """
+  @spec arms_of(plan(), String.t()) :: [arm()]
+  def arms_of(%{owned: owned, branches: branches}, tenant_id) when is_binary(tenant_id) do
     legacy =
       for {name, %TenantKey{kind: {registry, kind}}} <- branches,
           {:ok, parts} <- [KeyKinds.decode(registry, kind, tenant_id)],
