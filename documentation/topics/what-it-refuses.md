@@ -1155,7 +1155,12 @@ decision, not a silence.
 `derived:` together: extension/refuse/lossy states take no `when:`/`set:`;
 derived states require `when:` and take no `set:`; lossy `to:` names a state
 with a `set:`; extension states need an extension block. A missing answer is
-not silently interpreted as NULL.
+not silently interpreted as NULL. Across the clauses, an extension state comes
+before every `when:` guard (the read tries them in declared order), and a value
+is declared once, or as an extension state followed by a legacy-encoded clause
+(a write takes the first clause of a value). A union branch's collapse is held
+to all of it, and a facade's to the rules across clauses
+(`AshStrangler.Facade.Verifiers.VerifyCollapseClauses`).
 
 ### A machine over a shared-row lifecycle
 

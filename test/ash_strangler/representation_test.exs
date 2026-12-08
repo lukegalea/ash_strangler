@@ -267,6 +267,69 @@ defmodule AshStrangler.RepresentationTest do
       assert Exception.message(error) =~ "takes no `when:`"
     end
 
+    test "refuses a value declared twice, except an extension state followed by a legacy-encoded state" do
+      attrs = ~s|
+        attribute :status, :atom do
+          public? true
+          constraints one_of: [:on, :off]
+        end
+      |
+
+      on = "state :on, when: expr(is_nil(salt)), set: [deleted_at: nil]"
+
+      table = fn first ->
+        define(attrs, """
+        extension [:notes]
+
+        collapse :status do
+          hit_policy :first
+
+          #{first}
+          #{on}
+          state :off, when: :otherwise, set: [deleted_at: expr(now())]
+        end
+        """)
+      end
+
+      assert {:error, error} =
+               verifier().verify(
+                 table.("state :on, when: expr(not is_nil(salt)), set: [deleted_at: nil]")
+               )
+
+      assert Exception.message(error) =~
+               "collapse :status: state :on is declared as a legacy-encoded clause, then a legacy-encoded clause: a write takes the first, so the legacy-encoded clause never takes effect"
+
+      assert :ok = verifier().verify(table.("state :on, representation: {:extension, :status}"))
+    end
+
+    test "refuses an extension state declared below a when: guard" do
+      probe =
+        define(
+          ~s|
+        attribute :status, :atom do
+          public? true
+          constraints one_of: [:on, :held, :off]
+        end
+      |,
+          ~S/
+        extension [:notes]
+
+        collapse :status do
+          hit_policy :first
+
+          state :on, when: expr(is_nil(salt)), set: [deleted_at: nil]
+          state :held, representation: {:extension, :status}
+          state :off, when: :otherwise, set: [deleted_at: expr(now())]
+        end
+      /
+        )
+
+      assert {:error, error} = verifier().verify(probe)
+
+      assert Exception.message(error) =~
+               "collapse :status: state :held declares {:extension, _} below the `when:` guard of :on"
+    end
+
     test "accepts the fully-declared table" do
       assert :ok = verifier().verify(@probe.spark_dsl_config())
     end

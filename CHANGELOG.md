@@ -76,15 +76,15 @@ Requires Elixir 1.20 or later.
   `legacy` branch takes `collapse :attr do state ... end`, the decision table
   of a `strangler.source` collapse, so a column a host's state machine moves
   is read and written through the branch. Its `{:extension, column}` states
-  are read first and kept in the union's extension table. At `:dual_write`,
-  an insert naming the branch or an update that changes the column stores
-  such a state there and holds the legacy columns, and a legacy-encoded state
-  writes its `set:` and clears the extension state; a refused, `derived:` or
-  unanswered value, and an update to NULL, raise `BranchWriteRefused`.
-  `VerifyUnion` runs the `VerifyCollapseRepresentation` rules on each branch,
-  and refuses a second `:otherwise` and a value declared twice, except as an
-  extension state followed by a legacy-encoded clause. See "A state the
-  legacy table cannot hold" in the unions guide.
+  are kept in the union's extension table and, declared before every `when:`
+  guard, read first. At `:dual_write`, an insert naming the branch or an
+  update that changes the column stores such a state there and holds the
+  legacy columns, and a legacy-encoded state writes its `set:` and clears the
+  extension state; a refused, `derived:` or unanswered value, and an update to
+  NULL, raise `BranchWriteRefused`. `VerifyUnion` runs the
+  `VerifyCollapseRepresentation` rules on each branch, and refuses a second
+  `:otherwise`. See "A state the legacy table cannot hold" in the unions
+  guide.
 - **A facade `route`: one write over a value.** `route :set_state, attribute:
   :state, writes: [...], because: "..."` adds a generic action that takes the
   attribute's value and runs the facade `write` that sets it to that value. A
@@ -132,6 +132,18 @@ Requires Elixir 1.20 or later.
 
 ### Bug fixes
 
+- **Every collapse refuses an extension state below a guard, and a value
+  declared twice.** The read tries a collapse's clauses in declared order, so
+  an `{:extension, _}` state declared below a `when:` guard was read after it:
+  a row the guard held for read the guard's state, whatever a write had put
+  in the extension table. A write takes the first clause of a value, so a
+  later clause for it never took effect. `VerifyCollapseRepresentation` now
+  refuses both, for a source's collapse and a union branch's, and a new
+  facade verifier, `VerifyCollapseClauses`, for a facade's. The one repeat
+  allowed is an extension state followed by a legacy-encoded clause, which
+  reads the rows no write has put in the extension state. A collapse that
+  declares its extension states first, as the guides do, compiles and reads
+  as before.
 - **A filter on a withheld facade attribute is refused.** A filter on a facade
   attribute whose lens reads a source field the caller may not read travelled
   to the source as caller input, where the field policy redacted it: the read

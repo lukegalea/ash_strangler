@@ -545,9 +545,10 @@ defmodule AshStrangler.Lens do
     }
   end
 
-  # The forward CASE, in declared-order precedence: extension-state conditions
-  # first (they read the extension table, where an explicitly-written state
-  # outranks anything the legacy columns could imply), then the `when:` guards
+  # The forward CASE, in declared order: extension-state conditions first
+  # (`VerifyCollapseRepresentation` refuses one below a `when:` guard; they
+  # read the extension table, where an explicitly-written state outranks
+  # anything the legacy columns could imply), then the `when:` guards
   # — including `derived:` states, which ARE forward-producible, time-
   # nondeterministically or not — then `:otherwise` last. `{:refuse, _}` and
   # `{:lossy, _}` states are never forward-producible: there is no legacy
