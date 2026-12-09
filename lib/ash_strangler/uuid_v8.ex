@@ -255,10 +255,12 @@ defmodule AshStrangler.UuidV8 do
   defp binary(value, bits), do: String.pad_leading(Integer.to_string(value, 2), bits, "0")
 
   defp check_header!(estate, tag, widths) do
-    # `estate in 0..0xFFFF` for a literal range compiles to comparisons for the
-    # compiler's own guards, but Lynx's translation reaches `Range.size/1`, whose
-    # termination it cannot show. Same test, same behaviour, for integers — and
-    # each clause's `is_integer/1` conjunction is what makes the comparison safe.
+    # Written as comparisons rather than `estate in 0..0xFFFF`: equivalent for
+    # integers — each clause's `is_integer/1` conjunction is what makes the
+    # comparison safe — and direct enough that a proof reads it without reaching
+    # for `Range` machinery. (`Range.size/1` in the translation actually comes
+    # from `Enum.sum/1`'s generic Range clause below, and is cut for the law's
+    # list input.)
     cond do
       not (is_integer(estate) and estate >= 0 and estate <= 0xFFFF) ->
         raise ArgumentError, "estate tag must be an integer in 0..0xFFFF, got: #{inspect(estate)}"

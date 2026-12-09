@@ -7,9 +7,10 @@ defmodule AshStrangler.Laws.UuidV8Test do
   STATUS (2026-12-09): the law translates and reaches a real Lean goal; the proof is
   open. `encode/4` needed value-path seams (`pack_payload/2`, `strip_hyphens/1` — the
   stdlib `Enum.zip/2` recurses across modules, which the translator refuses, and
-  `String.replace/3` compiles a Regex) and seven cutoffs on error paths
-  (`Kernel.inspect/1,2`, `Kernel.struct!/2`, `String.Chars`, `Inspect`,
-  `ArgumentError.exception/1`, `Range.size/1`) — each unreachable for in-range inputs.
+  `String.replace/3` compiles a Regex) and six error-path cutoffs (`Kernel.inspect/1,2`,
+  `Kernel.struct!/2`, `String.Chars`, `Inspect`, `ArgumentError.exception/1`) plus
+  `Range.size/1` for `Enum.sum/1`'s generic Range clause (unreachable for this law's
+  list input). Each cutoff's unreachability is a proof obligation the law still owes.
   What remains is bit-level lemma work in Lynx's Bool-list bit model
   (`Lynx.Term.Bitstring.Construction` has the equations, no simp theory yet).
   """
