@@ -44,7 +44,75 @@ defmodule AshStrangler.Laws.UuidV8Test do
             simp [Erlang.erlang.«/=/2», Lynx.Term.compare_atoms]
           have hff : Erlang.erlang.«/=/2» (Lynx.Term.atom "false") (Lynx.Term.atom "false") = Except.ok (Lynx.Term.atom "false") := by
             simp [Erlang.erlang.«/=/2», Lynx.Term.compare_atoms]
-          simp only [hfn, hff, Lynx.apply_eq, «part_round_trip_32:ensures/1», AshStrangler.UuidV8.«encode/4», AshStrangler.UuidV8.«check_header!/3», Lynx.Except.andAlso, Erlang.erlang.«is_integer/1».eq_1, Lynx.Term.true, ↓Lynx.Except.bindReturned, Erlang.erlang.«>=/2_integers», Std.le_refl, ↓reduceIte, Erlang.erlang.«=</2_integers», Int.zero_le_ofNat, Int.reduceLE, Erlang.erlang.«==/2», Lynx.Term.equal_eq_decide, Lynx.Term.compare_eq_nil, reduceCtorEq, decide_false, Bool.false_eq_true, Lynx.Term.false, Lynx.Except.pure_eq_ok, Elixir.Enum.«any?/2», Erlang.erlang.«is_list/1».eq_2, ↓Lynx.Except.guardReturned, Elixir.Enum.«predicate_list/3», Erlang.program.«Elixir.AshStrangler.UuidV8:-check_header!/3-fun-0-/1».pure, AshStrangler.UuidV8.«-check_header!/3-fun-0-/1», Erlang.erlang.«=:=/2_integers», Int.reduceEq, Erlang.erlang.«=:=/2_self», Lynx.Term.isMember_cons, Lynx.Term.compareExact_self, Lynx.Term.compare_self, decide_true, Lynx.Except.orElse_false, Elixir.Enum.«sum/1», Elixir.Enum.«-sum/1-lists^foldl/2-/2», Lynx.Term.compare_integers, Erlang.erlang.«bsl/2», Lynx.Term.getMapKeys, Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt, Fin.isValue, bind_assoc, Lynx.Except.guard_eq, Lynx.Except.tryWith, Erlang.erlang.«length/1», Int.zero_add, Erlang.erlang.«/=/2_integers», Erlang.program.«Elixir.AshStrangler.UuidV8:-encode/4-fun-0-/1».pure, AshStrangler.UuidV8.«-encode/4-fun-0-/1», Lynx.Term.compare_eq_atom, AshStrangler.UuidV8.«pack_payload/2», AshStrangler.UuidV8.«offset!/2», ↓Erlang.erlang.«-/2_integers», Int.reduceSub, Erlang.erlang.«+/2», Lynx.Except.throw_eq_error, Option.bind_eq_bind, Erlang.erlang.«bit_size/1», Erlang.erlang.«-/2», AshStrangler.UuidV8.«format/1», decide_eq_true_eq]
+          have hreq := requires
+          rw [«part_round_trip_32:requires/1»] at hreq
+          simp only [Lynx.Except.andAlso, Erlang.erlang.«is_integer/1».eq_1, Erlang.erlang.«>=/2_integers», Erlang.erlang.«=</2_integers», Lynx.Except.pure_eq_ok, Lynx.Term.true, reduceCtorEq, decide_eq_true_eq, Bool.and_eq_true] at hreq
+          have hsh1 : ((-1 : Int) <<< (31 : Nat)) = -2147483648 := by decide
+          have hsh2 : ((1 : Int) <<< (31 : Nat)) = 2147483648 := by decide
+          have hbnd : -2147483648 ≤ n ∧ n ≤ 2147483647 := by
+            by_cases h1 : -2147483648 ≤ n
+            · by_cases h2 : n ≤ 2147483647
+              · exact ⟨h1, h2⟩
+              · rw [if_pos h1, if_neg h2] at hreq
+                split at hreq <;> simp at hreq
+            · rw [if_neg h1] at hreq
+              split at hreq <;> simp at hreq
+          have hlo : ¬(n < -2147483648) := by omega
+          have hhi : ¬(2147483648 ≤ n) := by omega
+          have hc : ¬(Ord.compare (32 : Int) 94 = Ordering.gt) := by decide
+          simp only [hfn, hff, Lynx.apply_eq, «part_round_trip_32:ensures/1», AshStrangler.UuidV8.«encode/4», AshStrangler.UuidV8.«check_header!/3», Lynx.Except.andAlso, Erlang.erlang.«is_integer/1».eq_1, Lynx.Term.true, ↓Lynx.Except.bindReturned, Except.bind, Lynx.Term.Bitstring.ofBits, Erlang.erlang.«>=/2_integers», Std.le_refl, ↓reduceIte, Erlang.erlang.«=</2_integers», Int.zero_le_ofNat, Int.reduceLE, Erlang.erlang.«==/2», Lynx.Term.equal_eq_decide, Lynx.Term.compare_eq_nil, reduceCtorEq, decide_false, Bool.false_eq_true, Lynx.Term.false, Lynx.Except.pure_eq_ok, Elixir.Enum.«any?/2», Erlang.erlang.«is_list/1».eq_2, ↓Lynx.Except.guardReturned, Elixir.Enum.«predicate_list/3», Erlang.program.«Elixir.AshStrangler.UuidV8:-check_header!/3-fun-0-/1».pure, AshStrangler.UuidV8.«-check_header!/3-fun-0-/1», Erlang.erlang.«=:=/2_integers», Int.reduceEq, Erlang.erlang.«=:=/2_self», Lynx.Term.isMember_cons, Lynx.Term.compareExact_self, Lynx.Term.compare_self, decide_true, Lynx.Except.orElse_false, Elixir.Enum.«sum/1», Elixir.Enum.«-sum/1-lists^foldl/2-/2», Lynx.Term.compare_integers, Erlang.erlang.«bsl/2», Lynx.Term.getMapKeys, Erlang.erlang.«>/2», Ordering.isGT_iff_eq_gt, Fin.isValue, bind_assoc, Lynx.Except.guard_eq, Lynx.Except.tryWith, Erlang.erlang.«length/1», Int.zero_add, Erlang.erlang.«/=/2_integers», Erlang.program.«Elixir.AshStrangler.UuidV8:-encode/4-fun-0-/1».pure, AshStrangler.UuidV8.«-encode/4-fun-0-/1», Lynx.Term.compare_eq_atom, AshStrangler.UuidV8.«pack_payload/2», AshStrangler.UuidV8.«offset!/2», ↓Erlang.erlang.«-/2_integers», Int.reduceSub, Erlang.erlang.«+/2», Lynx.Except.throw_eq_error, Option.bind_eq_bind, Erlang.erlang.«bit_size/1», Erlang.erlang.«-/2», AshStrangler.UuidV8.«format/1», decide_eq_true_eq, Int.add_zero, Erlang.erlang.«-/1», Erlang.erlang.«</2_integers», Int.reduceNeg, hlo, hhi, Lynx.Term.Bitstring.extract_some, Lynx.Term.Bitstring.extract_none, Lynx.Term.Bitstring.ofBits_bitSize, Lynx.Term.Bitstring.pack_toBits, Lynx.Term.Bitstring.pack_bitSize, Lynx.Term.Bitstring.integerBits_length, Lynx.Term.Bitstring.valid_aligned, Lynx.Term.Bitstring.integerSegment_bits, Lynx.Term.Bitstring.binarySegment_bits, Lynx.Term.Bitstring.append_bits, Lynx.Term.Bitstring.integerBits_add, Lynx.Term.Bitstring.integerBits_decodeInteger, Lynx.Term.Bitstring.decodeInteger_integerBits, Lynx.Term.Bitstring.matchInteger_take, Lynx.Term.Bitstring.matchEnd_bits, Lynx.Term.Bitstring.matchTail_bits, Int.add_sub_cancel]
+          simp only [hsh1, hsh2, ↓decide, hc, hlo, hhi]
+          have hpack : Lynx.Term.Bitstring.integerSegment (Lynx.Term.integer (n + 2147483648)) (Lynx.Term.integer 32) 1 false
+              = Except.ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits (n + 2147483648) 32 false)) :=
+            Lynx.Term.Bitstring.integerSegment_bits (n + 2147483648) 32
+          have hbase : Lynx.Term.Bitstring.binarySegment (Lynx.Term.bitstring { data := #[] } 0 UuidV8.«strip_hyphens/1»._proof_8) (Lynx.Term.atom "all") 1
+              = Except.ok (Lynx.Term.Bitstring.ofBits ([] : List Bool)) := by
+            exact Lynx.Term.Bitstring.binarySegment_bits []
+          have hpad : Lynx.Term.Bitstring.integerSegment (Lynx.Term.integer 0) (Lynx.Term.integer 62) 1 false
+              = Except.ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits 0 62 false)) :=
+            Lynx.Term.Bitstring.integerSegment_bits 0 62
+          have hmpad : ∀ (bits : List Bool) (w : Nat), w ≤ bits.length →
+              Lynx.Term.Bitstring.matchInteger (Lynx.Term.Bitstring.ofBits bits) (Lynx.Term.integer w) 1 false false
+                = some (Lynx.Term.integer (Lynx.Term.Bitstring.decodeInteger (bits.take w) false), Lynx.Term.Bitstring.ofBits (bits.drop w)) := by
+            intro bits w hw
+            exact Lynx.Term.Bitstring.matchInteger_take bits w hw
+          have hseg : ∀ (v : Int) (w : Nat), 0 ≤ w →
+              Lynx.Term.Bitstring.integerSegment (Lynx.Term.integer v) (Lynx.Term.integer w) 1 false
+                = Except.ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits v w false)) := by
+            intro v w _
+            exact Lynx.Term.Bitstring.integerSegment_bits v w
+          have hseg16 : ∀ v : Int, Lynx.Term.Bitstring.integerSegment (Lynx.Term.integer v) (Lynx.Term.integer 16) 1 false
+              = Except.ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits v 16 false)) := fun v => Lynx.Term.Bitstring.integerSegment_bits v 16
+          have hseg12 : ∀ v : Int, Lynx.Term.Bitstring.integerSegment (Lynx.Term.integer v) (Lynx.Term.integer 12) 1 false
+              = Except.ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits v 12 false)) := fun v => Lynx.Term.Bitstring.integerSegment_bits v 12
+          have hseg20 : ∀ v : Int, Lynx.Term.Bitstring.integerSegment (Lynx.Term.integer v) (Lynx.Term.integer 20) 1 false
+              = Except.ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits v 20 false)) := fun v => Lynx.Term.Bitstring.integerSegment_bits v 20
+          have hseg4 : ∀ v : Int, Lynx.Term.Bitstring.integerSegment (Lynx.Term.integer v) (Lynx.Term.integer 4) 1 false
+              = Except.ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits v 4 false)) := fun v => Lynx.Term.Bitstring.integerSegment_bits v 4
+          have hseg62 : ∀ v : Int, Lynx.Term.Bitstring.integerSegment (Lynx.Term.integer v) (Lynx.Term.integer 62) 1 false
+              = Except.ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits v 62 false)) := fun v => Lynx.Term.Bitstring.integerSegment_bits v 62
+          have hmi20 : ∀ (bits : List Bool), 20 ≤ bits.length →
+              Lynx.Term.Bitstring.matchInteger (Lynx.Term.Bitstring.ofBits bits) (Lynx.Term.integer 20) 1 false false
+                = some (Lynx.Term.integer (Lynx.Term.Bitstring.decodeInteger (bits.take 20) false), Lynx.Term.Bitstring.ofBits (bits.drop 20)) := by
+            intro bits h
+            exact Lynx.Term.Bitstring.matchInteger_take bits 20 h
+          have hmi12 : ∀ (bits : List Bool), 12 ≤ bits.length →
+              Lynx.Term.Bitstring.matchInteger (Lynx.Term.Bitstring.ofBits bits) (Lynx.Term.integer 12) 1 false false
+                = some (Lynx.Term.integer (Lynx.Term.Bitstring.decodeInteger (bits.take 12) false), Lynx.Term.Bitstring.ofBits (bits.drop 12)) := by
+            intro bits h
+            exact Lynx.Term.Bitstring.matchInteger_take bits 12 h
+          have hmi62 : ∀ (bits : List Bool), 62 ≤ bits.length →
+              Lynx.Term.Bitstring.matchInteger (Lynx.Term.Bitstring.ofBits bits) (Lynx.Term.integer 62) 1 false false
+                = some (Lynx.Term.integer (Lynx.Term.Bitstring.decodeInteger (bits.take 62) false), Lynx.Term.Bitstring.ofBits (bits.drop 62)) := by
+            intro bits h
+            exact Lynx.Term.Bitstring.matchInteger_take bits 62 h
+          have hmi32 : ∀ (bits : List Bool), 32 ≤ bits.length →
+              Lynx.Term.Bitstring.matchInteger (Lynx.Term.Bitstring.ofBits bits) (Lynx.Term.integer 32) 1 false false
+                = some (Lynx.Term.integer (Lynx.Term.Bitstring.decodeInteger (bits.take 32) false), Lynx.Term.Bitstring.ofBits (bits.drop 32)) := by
+            intro bits h
+            exact Lynx.Term.Bitstring.matchInteger_take bits 32 h
+          simp [hpack, hbase, hpad, hseg16, hseg12, hseg20, hseg4, hseg62, hmi20, hmi12, hmi62, hmi32, Lynx.Term.Bitstring.append_bits, Lynx.Term.Bitstring.ofBits_bitSize, Lynx.Term.Bitstring.matchEnd_bits, List.append_nil, List.take_append, List.drop_append, List.length_append]
+          split <;> (first | omega | simp_all [↓decide, hc] | simp [↓decide])
         | _ => simp [«part_round_trip_32:requires/1»] at requires⟩
       """
     )
