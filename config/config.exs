@@ -16,6 +16,6 @@ config :ash_strangler, ecto_repos: [AshStrangler.TestRepo]
 # demo/support resources here only need it to compile the suite.
 config :ash, default_string_length_count: :codepoints
 
-if config_env() == :test do
+if config_env() in [:test, :laws] do
   import_config "test.exs"
 end
