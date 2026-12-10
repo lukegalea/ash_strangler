@@ -68,3 +68,196 @@ theorem hdecFix : ∀ i : Fin 256,
     Elixir.Base.«decode16mixed!/1» (Lynx.Term.integer ((pairOf i.val / 256 : Nat) : Int)) = Except.ok (Lynx.Term.integer (nibAt (pairOf i.val / 256)))
     ∧ Elixir.Base.«decode16mixed!/1» (Lynx.Term.integer ((pairOf i.val % 256 : Nat) : Int)) = Except.ok (Lynx.Term.integer (nibAt (pairOf i.val % 256))) := by
   decide
+
+theorem hcastBool : ∀ n : Nat, ((↑n : Int) % 2 == 1) = (n % 2 == 1) := by
+  intro n
+  have e : ((↑n : Int) % 2) = (((n % 2 : Nat) : Int)) := (Int.natCast_emod n 2).symm
+  rw [e]
+  rcases Nat.mod_two_eq_zero_or_one n with h | h
+  · rw [h]; simp
+  · rw [h]; simp
+
+theorem hrngSplt : ∀ (v w1 w2 : Nat),
+    Lynx.Term.Bitstring.integerBits v (w1 + w2) false
+      = Lynx.Term.Bitstring.integerBits (v >>> w2) w1 false ++ Lynx.Term.Bitstring.integerBits v w2 false := by
+  intro v w1 w2
+  simp only [Lynx.Term.Bitstring.integerBits]
+  simp
+  rw [List.range_add, List.map_append]
+  congr 1
+  · apply List.map_congr_left
+    intro a ha
+    simp only [List.mem_range] at ha
+    rw [← Int.shiftRight_add, show w2 + (w1 - 1 - a) = w1 + w2 - 1 - a from by omega]
+  · simp only [List.map_map]
+    apply List.map_congr_left
+    intro a ha
+    simp only [List.mem_range, Function.comp_apply] at ha ⊢
+    rw [show w1 + w2 - 1 - (w1 + a) = w2 - 1 - a from by omega]
+
+theorem hdecAll : ∀ (w : Nat) (v : Nat), v < 2 ^ w →
+    Lynx.Term.Bitstring.decodeInteger (Lynx.Term.Bitstring.integerBits v w false) false = v := by
+  intro w
+  induction w with
+  | zero =>
+    intro v hv
+    simp at hv
+    simp [hv, Lynx.Term.Bitstring.integerBits, Lynx.Term.Bitstring.decodeInteger]
+  | succ w ih =>
+    intro v hv
+    have h2w : (2:Nat) ^ (w + 1) = 2 * 2 ^ w := by rw [Nat.pow_succ, Nat.mul_comm]
+    have split : Lynx.Term.Bitstring.integerBits v (w + 1) false
+        = Lynx.Term.Bitstring.integerBits (v >>> 1) w false ++ [(v % 2 == 1)] := by
+      simp only [Lynx.Term.Bitstring.integerBits]
+      simp
+      rw [List.range_succ, List.map_append, List.map_cons, List.map_nil]
+      congr 1
+      · apply List.map_congr_left
+        intro a ha
+        simp only [List.mem_range] at ha
+        rw [← Int.shiftRight_add, show 1 + (w - 1 - a) = w - a from by omega]
+      · rw [show ((w:Nat) - w) = 0 from by omega, Int.shiftRight_zero]
+        simp [hcastBool v]
+    rw [split]
+    have dapp : ∀ (a : List Bool) (b : Bool),
+        Lynx.Term.Bitstring.decodeInteger (a ++ [b]) false
+          = Lynx.Term.Bitstring.decodeInteger a false * 2 + (if b then 1 else 0) := by
+      intro a b
+      simp only [Lynx.Term.Bitstring.decodeInteger, Bool.false_eq_true]
+      rw [List.foldl_append, List.foldl_cons, List.foldl_nil]
+      simp
+    rw [dapp]
+    have hshift : v >>> 1 = v / 2 := Nat.shiftRight_eq_div_pow v 1
+    have hlt : v >>> 1 < 2 ^ w := by rw [hshift]; omega
+    rw [ih (v >>> 1) hlt, hshift]
+    rcases Nat.mod_two_eq_zero_or_one v with h | h
+    · simp only [h]; simp; omega
+    · simp only [h]; simp; omega
+
+theorem hpackLen : ∀ bits : List Bool, (Lynx.Term.Bitstring.pack bits).data.toList.length = (bits.length + 7) / 8 := by
+  intro bits
+  simp [Lynx.Term.Bitstring.pack]
+
+theorem hpackDropNe : ∀ (bits : List Bool) (k : Nat), k < (bits.length + 7) / 8 →
+    ¬ ({ data := (List.drop k (Lynx.Term.Bitstring.pack bits).data.toList).toArray } : ByteArray) = ByteArray.empty := by
+  intro bits k hk heq
+  have h0 : ({ data := (List.drop k (Lynx.Term.Bitstring.pack bits).data.toList).toArray } : ByteArray).data.size
+      = ByteArray.empty.data.size := by rw [heq]
+  have h1 : ByteArray.empty.data.size = 0 := rfl
+  rw [h1] at h0
+  simp only [Array.size_eq_length_toList, List.length_drop] at h0
+  rw [hpackLen] at h0
+  omega
+
+theorem hifNe : ∀ (b : ByteArray) (v : Nat), ¬ (b = ByteArray.empty) → ((if b = ByteArray.empty then 0 else v) = v) := by
+  intro b v h
+  simp [h]
+
+theorem hdecNe : ∀ {p : Prop} {d : Decidable p}, ¬ p → (decide p = false) := by
+  intro p d h
+  exact decide_eq_false_iff_not.mpr h
+
+
+theorem hguard4 : ∀ n : Int,
+    ¬ (({ data := (List.drop 4 (Lynx.Term.Bitstring.pack (Lynx.Term.Bitstring.integerBits 0 16 false ++
+                                             (Lynx.Term.Bitstring.integerBits 1 12 false ++
+                                               (Lynx.Term.Bitstring.integerBits
+                                                   (↑(Lynx.Term.Bitstring.decodeInteger
+                                                       (List.take 20
+                                                         (Lynx.Term.Bitstring.integerBits (n + 2147483648) 32 false))
+                                                       false))
+                                                   20 false ++
+                                                 (Lynx.Term.Bitstring.integerBits 8 4 false ++
+                                                   (Lynx.Term.Bitstring.integerBits
+                                                       (↑(Lynx.Term.Bitstring.decodeInteger
+                                                           (List.drop 20
+                                                             (Lynx.Term.Bitstring.integerBits (n + 2147483648) 32 false))
+                                                           false))
+                                                       12 false ++
+                                                     (Lynx.Term.Bitstring.integerBits 2 2 false ++
+                                                       Lynx.Term.Bitstring.integerBits
+                                                         (↑(Lynx.Term.Bitstring.decodeInteger
+                                                             (List.take 62 (Lynx.Term.Bitstring.integerBits 0 62 false))
+                                                             false))
+                                                         62 false))))))).data.toList).toArray } : ByteArray) = ByteArray.empty) := by
+  intro n
+  refine hpackDropNe _ 4 ?_
+  simp [Lynx.Term.Bitstring.integerBits_length, List.length_append]
+
+theorem hguard6 : ∀ n : Int,
+    ¬ (({ data := (List.drop 6 (Lynx.Term.Bitstring.pack (Lynx.Term.Bitstring.integerBits 0 16 false ++
+                                             (Lynx.Term.Bitstring.integerBits 1 12 false ++
+                                               (Lynx.Term.Bitstring.integerBits
+                                                   (↑(Lynx.Term.Bitstring.decodeInteger
+                                                       (List.take 20
+                                                         (Lynx.Term.Bitstring.integerBits (n + 2147483648) 32 false))
+                                                       false))
+                                                   20 false ++
+                                                 (Lynx.Term.Bitstring.integerBits 8 4 false ++
+                                                   (Lynx.Term.Bitstring.integerBits
+                                                       (↑(Lynx.Term.Bitstring.decodeInteger
+                                                           (List.drop 20
+                                                             (Lynx.Term.Bitstring.integerBits (n + 2147483648) 32 false))
+                                                           false))
+                                                       12 false ++
+                                                     (Lynx.Term.Bitstring.integerBits 2 2 false ++
+                                                       Lynx.Term.Bitstring.integerBits
+                                                         (↑(Lynx.Term.Bitstring.decodeInteger
+                                                             (List.take 62 (Lynx.Term.Bitstring.integerBits 0 62 false))
+                                                             false))
+                                                         62 false))))))).data.toList).toArray } : ByteArray) = ByteArray.empty) := by
+  intro n
+  refine hpackDropNe _ 6 ?_
+  simp [Lynx.Term.Bitstring.integerBits_length, List.length_append]
+
+theorem hguard8 : ∀ n : Int,
+    ¬ (({ data := (List.drop 8 (Lynx.Term.Bitstring.pack (Lynx.Term.Bitstring.integerBits 0 16 false ++
+                                             (Lynx.Term.Bitstring.integerBits 1 12 false ++
+                                               (Lynx.Term.Bitstring.integerBits
+                                                   (↑(Lynx.Term.Bitstring.decodeInteger
+                                                       (List.take 20
+                                                         (Lynx.Term.Bitstring.integerBits (n + 2147483648) 32 false))
+                                                       false))
+                                                   20 false ++
+                                                 (Lynx.Term.Bitstring.integerBits 8 4 false ++
+                                                   (Lynx.Term.Bitstring.integerBits
+                                                       (↑(Lynx.Term.Bitstring.decodeInteger
+                                                           (List.drop 20
+                                                             (Lynx.Term.Bitstring.integerBits (n + 2147483648) 32 false))
+                                                           false))
+                                                       12 false ++
+                                                     (Lynx.Term.Bitstring.integerBits 2 2 false ++
+                                                       Lynx.Term.Bitstring.integerBits
+                                                         (↑(Lynx.Term.Bitstring.decodeInteger
+                                                             (List.take 62 (Lynx.Term.Bitstring.integerBits 0 62 false))
+                                                             false))
+                                                         62 false))))))).data.toList).toArray } : ByteArray) = ByteArray.empty) := by
+  intro n
+  refine hpackDropNe _ 8 ?_
+  simp [Lynx.Term.Bitstring.integerBits_length, List.length_append]
+
+theorem hguard10 : ∀ n : Int,
+    ¬ (({ data := (List.drop 10 (Lynx.Term.Bitstring.pack (Lynx.Term.Bitstring.integerBits 0 16 false ++
+                                             (Lynx.Term.Bitstring.integerBits 1 12 false ++
+                                               (Lynx.Term.Bitstring.integerBits
+                                                   (↑(Lynx.Term.Bitstring.decodeInteger
+                                                       (List.take 20
+                                                         (Lynx.Term.Bitstring.integerBits (n + 2147483648) 32 false))
+                                                       false))
+                                                   20 false ++
+                                                 (Lynx.Term.Bitstring.integerBits 8 4 false ++
+                                                   (Lynx.Term.Bitstring.integerBits
+                                                       (↑(Lynx.Term.Bitstring.decodeInteger
+                                                           (List.drop 20
+                                                             (Lynx.Term.Bitstring.integerBits (n + 2147483648) 32 false))
+                                                           false))
+                                                       12 false ++
+                                                     (Lynx.Term.Bitstring.integerBits 2 2 false ++
+                                                       Lynx.Term.Bitstring.integerBits
+                                                         (↑(Lynx.Term.Bitstring.decodeInteger
+                                                             (List.take 62 (Lynx.Term.Bitstring.integerBits 0 62 false))
+                                                             false))
+                                                         62 false))))))).data.toList).toArray } : ByteArray) = ByteArray.empty) := by
+  intro n
+  refine hpackDropNe _ 10 ?_
+  simp [Lynx.Term.Bitstring.integerBits_length, List.length_append]
