@@ -91,6 +91,8 @@ defmodule AshStrangler.Laws.UuidV8Test do
               = Except.ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits v 4 false)) := fun v => Lynx.Term.Bitstring.integerSegment_bits v 4
           have hseg62 : ∀ v : Int, Lynx.Term.Bitstring.integerSegment (Lynx.Term.integer v) (Lynx.Term.integer 62) 1 false
               = Except.ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits v 62 false)) := fun v => Lynx.Term.Bitstring.integerSegment_bits v 62
+          have hseg2 : ∀ v : Int, Lynx.Term.Bitstring.integerSegment (Lynx.Term.integer v) (Lynx.Term.integer 2) 1 false
+              = Except.ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits v 2 false)) := fun v => Lynx.Term.Bitstring.integerSegment_bits v 2
           have hmi20 : ∀ (bits : List Bool), 20 ≤ bits.length →
               Lynx.Term.Bitstring.matchInteger (Lynx.Term.Bitstring.ofBits bits) (Lynx.Term.integer 20) 1 false false
                 = some (Lynx.Term.integer (Lynx.Term.Bitstring.decodeInteger (bits.take 20) false), Lynx.Term.Bitstring.ofBits (bits.drop 20)) := by
@@ -111,8 +113,56 @@ defmodule AshStrangler.Laws.UuidV8Test do
                 = some (Lynx.Term.integer (Lynx.Term.Bitstring.decodeInteger (bits.take 32) false), Lynx.Term.Bitstring.ofBits (bits.drop 32)) := by
             intro bits h
             exact Lynx.Term.Bitstring.matchInteger_take bits 32 h
-          simp [hpack, hbase, hpad, hseg16, hseg12, hseg20, hseg4, hseg62, hmi20, hmi12, hmi62, hmi32, Lynx.Term.Bitstring.append_bits, Lynx.Term.Bitstring.ofBits_bitSize, Lynx.Term.Bitstring.matchEnd_bits, List.append_nil, List.take_append, List.drop_append, List.length_append]
-          split <;> (first | omega | simp_all [↓decide, hc] | simp [↓decide])
+          have hofBits : ∀ bits : List Bool, Lynx.Term.Bitstring.ofBits bits = Lynx.Term.bitstring (Lynx.Term.Bitstring.pack bits) ⟨bits.length % 8, Nat.mod_lt bits.length (by omega)⟩ (Lynx.Term.Bitstring.pack_valid bits) := fun bits => rfl
+          have hbinU2 : ∀ (bytes : ByteArray) (last : Fin 8) (hv : Lynx.Term.Bitstring.Valid bytes last),
+              Lynx.Term.Bitstring.binarySegment (Lynx.Term.bitstring bytes last hv) (Lynx.Term.atom "all") 1
+                = Except.ok (Lynx.Term.bitstring bytes last hv) := by
+            intro bytes last hv
+            simp [Lynx.Term.Bitstring.binarySegment, Nat.mod_one]
+          have hsizeU2 : ∀ (bytes : ByteArray) (last : Fin 8) (hv : Lynx.Term.Bitstring.Valid bytes last),
+              (match Lynx.Term.bitstring bytes last hv with
+                | Lynx.Term.bitstring b l _ => Except.ok (Lynx.Term.integer (Lynx.Term.Bitstring.bitSize b l))
+                | x => Except.error (Lynx.Exception.error (Lynx.Term.atom "badarg")))
+                = Except.ok (Lynx.Term.integer (Lynx.Term.Bitstring.bitSize bytes last)) := fun _ _ _ => rfl
+          have hsizeU3 : ∀ (bits : List Bool) (hp : bits.length % 8 < 8),
+              Lynx.Term.Bitstring.bitSize (Lynx.Term.Bitstring.pack bits) ⟨bits.length % 8, hp⟩ = bits.length := fun bits hp => Lynx.Term.Bitstring.pack_bitSize bits
+          have haff : ∀ (l : List Bool) (acc : Nat),
+              l.foldl (fun v bit => v * 2 + if bit then 1 else 0) acc
+                = acc * 2 ^ l.length + Lynx.Term.Bitstring.decodeInteger l false := by
+            intro l acc
+            induction l generalizing acc with
+            | nil => simp [Lynx.Term.Bitstring.decodeInteger]
+            | cons x xs ih =>
+              rw [List.foldl_cons, ih (acc * 2 + if x then 1 else 0), List.length_cons]
+              have hunfold : Lynx.Term.Bitstring.decodeInteger (x :: xs) false
+                  = xs.foldl (fun v bit => v * 2 + if bit then 1 else 0) (if x then 1 else 0) := by
+                simp only [Lynx.Term.Bitstring.decodeInteger, ↓reduceIte, List.foldl_cons]
+                cases x <;> simp
+              rw [hunfold, ih (if x then 1 else 0)]
+              cases x <;>
+                simp only [Nat.pow_succ, Nat.add_mul, Nat.mul_one, Nat.mul_zero, Nat.one_mul, Nat.zero_mul, Nat.mul_add, Nat.mul_comm, Nat.mul_assoc, Nat.mul_left_comm, Nat.add_assoc]
+          have hcomp : ∀ (a b : List Bool),
+              Lynx.Term.Bitstring.decodeInteger (a ++ b) false
+                = Lynx.Term.Bitstring.decodeInteger a false * 2 ^ b.length + Lynx.Term.Bitstring.decodeInteger b false := by
+            intro a b
+            have hu1 : Lynx.Term.Bitstring.decodeInteger (a ++ b) false
+                = (a ++ b).foldl (fun v bit => v * 2 + if bit then 1 else 0) 0 := by
+              simp only [Lynx.Term.Bitstring.decodeInteger]
+              rw [if_neg (by simp)]
+            have hu2 : Lynx.Term.Bitstring.decodeInteger a false
+                = a.foldl (fun v bit => v * 2 + if bit then 1 else 0) 0 := by
+              simp only [Lynx.Term.Bitstring.decodeInteger]
+              rw [if_neg (by simp)]
+            rw [hu1, List.foldl_append, haff b (a.foldl (fun v bit => v * 2 + if bit then 1 else 0) 0), ← hu2]
+          simp [hpack, hbase, hpad, hseg16, hseg12, hseg20, hseg4, hseg62, hseg2, hmi20, hmi12, hmi62, hmi32, Lynx.Term.Bitstring.append_bits, Lynx.Term.Bitstring.ofBits_bitSize, Lynx.Term.Bitstring.matchEnd_bits, List.append_nil, List.take_append, List.drop_append, List.length_append]
+          simp only [hofBits]
+          simp only [hbinU2, hsizeU2, hsizeU3, ↓reduceIte, decide_eq_true_eq]
+          simp only [← hofBits]
+          simp [hpad, hseg62, hseg16, hseg12, hseg20, hseg4, hseg2, hmi20, hmi12, hmi62, hmi32, Lynx.Term.Bitstring.append_bits, Lynx.Term.Bitstring.matchEnd_bits, List.append_nil, List.take_append, List.drop_append, List.length_append, Except.bind, Lynx.Term.Bitstring.integerBits_length]
+          first
+            | split <;> (first | omega | simp_all [↓decide, hc, hbinU2, hpad, hsizeU3] | simp [↓decide, hbinU2, hpad])
+            | simp_all [↓decide, hc, hbinU2, hpad, hsizeU3]
+            | simp [↓decide, hc, hbinU2, hpad]
         | _ => simp [«part_round_trip_32:requires/1»] at requires⟩
       """
     )
