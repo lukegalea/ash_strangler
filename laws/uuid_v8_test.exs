@@ -218,7 +218,7 @@ defmodule AshStrangler.Laws.UuidV8Test do
               | split <;> (first | omega | simp_all [↓decide, hc, hbinU2, hpad, hsizeU3] | simp [↓decide, hbinU2, hpad])
               | simp_all [↓decide, hc, hbinU2, hpad, hsizeU3]
               | simp [↓decide, hc, hbinU2, hpad]
-            have hszDrop2 : ∀ (bytes : ByteArray) (k : Nat),
+            have hszD2 : ∀ (bytes : ByteArray) (k : Nat),
                 ((bytes.data.toList.drop k).toArray).size = bytes.size - k := by
               intro bytes k
               simp [Array.size, ByteArray.size, List.length_drop, -Array.length_toList]
@@ -231,18 +231,18 @@ defmodule AshStrangler.Laws.UuidV8Test do
               refine hbinB _ (0 : Fin 8) q w rfl ?_
               rw [Lynx.Term.Bitstring.pack_size bits]
               exact hw
-            simp [hszDrop2, Lynx.Term.Bitstring.matchBinary, Lynx.Term.Bitstring.matchTail, Lynx.Term.Bitstring.matchInteger, AshStrangler.UuidV8.«format/1», AshStrangler.UuidV8.«-format/1-fun-0-/1», Elixir.Enum.«map_join/3», Elixir.Enum.«map_intersperse/3», Elixir.Enum.«map_intersperse_list/3», Elixir.Enum.«-map_join/3-fun-0-/2», Elixir.Base.«encode16/2», Elixir.Base.«encode16lower/2», Elixir.Keyword.«get/3», Erlang.erlang.«iolist_to_binary/1», Lynx.Conversions.iodataBytes, Lynx.Term.Bitstring.bitSize, Lynx.apply_eq, ↓decide, hc, hbinU2, hsizeU3, Lynx.Term.Bitstring.integerBits_length, Lynx.Term.Bitstring.pack_size, List.length_append]
+            simp [hszD2, Lynx.Term.Bitstring.matchBinary, Lynx.Term.Bitstring.matchTail, Lynx.Term.Bitstring.matchInteger, AshStrangler.UuidV8.«format/1», AshStrangler.UuidV8.«-format/1-fun-0-/1», Elixir.Base.«encode16/2», Elixir.Base.«encode16lower/2», Elixir.Keyword.«get/3», Erlang.erlang.«iolist_to_binary/1», Lynx.Conversions.iodataBytes, Lynx.Term.Bitstring.bitSize, Lynx.apply_eq, ↓decide, hc, hbinU2, hsizeU3, Lynx.Term.Bitstring.integerBits_length, Lynx.Term.Bitstring.pack_size, List.length_append]
             repeat (first
               | split <;> (first
                   | omega
-                  | simp_all [hszDrop2, Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack_size, List.length_drop, List.length_append, Lynx.Term.Bitstring.integerBits_length, ↓decide, hc, hbinU2, hsizeU3]
-                  | simp [hszDrop2, ↓decide, hc, hbinU2, hsizeU3, Array.size, ByteArray.size, List.length_drop, -Array.length_toList])
+                  | exact absurd (by assumption) (hpackDropNe _ 4
+                      (by simp [Lynx.Term.Bitstring.integerBits_length, List.length_append]))
+                  | simp_all [hszD2, Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack_size, List.length_drop, List.length_append, Lynx.Term.Bitstring.integerBits_length, ↓decide, hc, hbinU2, hsizeU3]
+                  | simp [hszD2, ↓decide, hc, hbinU2, hsizeU3, Array.size, ByteArray.size, List.length_drop, -Array.length_toList])
               | omega)
-            case integer.isTrue =>
-              exact absurd (by assumption) (hpackDropNe _ 4
-                (by simp [Lynx.Term.Bitstring.integerBits_length, List.length_append]))
-            case integer.isFalse =>
-              simp (config := { maxSteps := 10000000 }) [hszDrop2, Lynx.Term.Bitstring.matchBinary, Lynx.Term.Bitstring.matchTail, Lynx.Term.Bitstring.matchInteger, AshStrangler.UuidV8.«format/1», AshStrangler.UuidV8.«-format/1-fun-0-/1», Elixir.Enum.«map_join/3», Elixir.Enum.«map_intersperse/3», Elixir.Enum.«map_intersperse_list/3», Elixir.Enum.«-map_join/3-fun-0-/2», Elixir.Base.«encode16/2», Elixir.Base.«encode16lower/2», Elixir.Keyword.«get/3», Erlang.erlang.«iolist_to_binary/1», Lynx.Conversions.iodataBytes, Lynx.Term.Bitstring.bitSize, Lynx.apply_eq, ↓decide, hc, hbinU2, hsizeU3, Lynx.Term.Bitstring.integerBits_length, Lynx.Term.Bitstring.pack_size, List.length_append, hmpad, hmi20, hmi12, hmi62, hmi32, ← hofBits, hbinP2, hpackLen, Array.size, ByteArray.size, List.length_drop, -Array.length_toList, hguard4, hguard6, hguard8, hguard10, Lynx.Dispatcher.pure_pure]
+            simp only [hpackLen, Array.size_eq_length_toList, List.length_drop, ByteArray.size, if_neg (hguard4 n), if_neg (hguard6 n), if_neg (hguard8 n), if_neg (hguard10 n), ↓decide]
+            set_option maxRecDepth 100000 in
+            simp (config := { maxSteps := 10000000 }) [Lynx.Term.Bitstring.matchBinary, Lynx.Term.Bitstring.matchTail, Lynx.Term.Bitstring.matchInteger, AshStrangler.UuidV8.«format/1», AshStrangler.UuidV8.«-format/1-fun-0-/1», Elixir.Base.«encode16/2», Elixir.Base.«encode16lower/2», Elixir.Keyword.«get/3», Erlang.erlang.«iolist_to_binary/1», Lynx.Conversions.iodataBytes, Lynx.Term.Bitstring.bitSize, Lynx.apply_eq, ↓decide, hc, hbinU2, hsizeU3, Lynx.Term.Bitstring.integerBits_length, Lynx.Term.Bitstring.pack_size, List.length_append, hmpad, hmi20, hmi12, hmi62, hmi32, hofBits, hpackLen, Array.size_eq_length_toList, ByteArray.size, List.length_drop, hguard4, hguard6, hguard8, hguard10, Lynx.Dispatcher.pure_pure]
           | _ => simp [«part_round_trip_32:requires/1»] at requires
       ⟩
 
