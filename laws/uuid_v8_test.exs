@@ -153,7 +153,58 @@ defmodule AshStrangler.Laws.UuidV8Test do
                 = a.foldl (fun v bit => v * 2 + if bit then 1 else 0) 0 := by
               simp only [Lynx.Term.Bitstring.decodeInteger]
               rw [if_neg (by simp)]
-            rw [hu1, List.foldl_append, haff b (a.foldl (fun v bit => v * 2 + if bit then 1 else 0) 0), ← hu2]
+            rw [hu1, List.foldl_append, haff b (a.foldl (fun v bit => v * 2 + if bit then 1 else 0) 0), <- hu2]
+          have hszDrop : ∀ (bytes : ByteArray) (k : Nat),
+              ((bytes.data.toList.drop k).toArray).size = bytes.size - k := by
+            intro bytes k
+            simp [Array.size, ByteArray.size, List.length_drop, -Array.length_toList]
+          have hbinB : ∀ (bytes : ByteArray) (last : Fin 8) (hv : Lynx.Term.Bitstring.Valid bytes last) (w : Nat),
+              last = 0 → w * 8 ≤ bytes.size * 8 →
+              Lynx.Term.Bitstring.matchBinary (Lynx.Term.bitstring bytes last hv) (Lynx.Term.integer w) 8
+                = some (Lynx.Term.bitstring ⟨(bytes.data.toList.take w).toArray⟩ 0 (Lynx.Term.Bitstring.valid_aligned _),
+                        Lynx.Term.bitstring ⟨(bytes.data.toList.drop w).toArray⟩ 0 (Lynx.Term.Bitstring.valid_aligned _)) := by
+            intro bytes last hv w hlast hle
+            subst hlast
+            simp only [Lynx.Term.Bitstring.matchBinary]
+            have hbs : Lynx.Term.Bitstring.bitSize bytes (0 : Fin 8) = bytes.size * 8 := by
+              simp only [Lynx.Term.Bitstring.bitSize]
+              split <;> simp_all <;> omega
+            have hguard : (0 : Int) ≤ ↑w ∧ 1 ≤ 8 ∧ 8 ≤ 256 ∧ ((w : Int).toNat * 8) ≤ Lynx.Term.Bitstring.bitSize bytes (0 : Fin 8) := by
+              refine ⟨by omega, ⟨by decide, ⟨by decide, ?_⟩⟩⟩
+              rw [hbs]
+              exact hle
+            simp only [if_pos hguard]
+            split
+            · simp only [show ((w : Int).toNat = w) from by simp]
+              simp only [show ((w * 8) / 8 = w) from by omega]
+            · exfalso
+              have hA : (⟨0, by decide⟩ : Fin 8) = 0 := rfl
+              have hB : w * 8 % 8 = 0 := by omega
+              simp [hA, hB] at *
+          have hmtB : ∀ (bytes : ByteArray) (last : Fin 8) (hv : Lynx.Term.Bitstring.Valid bytes last) (w : Nat),
+              last = 0 → Lynx.Term.Bitstring.bitSize bytes last = w * 8 →
+              Lynx.Term.Bitstring.matchTail (Lynx.Term.bitstring bytes last hv) (Lynx.Term.integer w) 8 = true := by
+            intro bytes last hv w hlast h
+            subst hlast
+            simp only [Lynx.Term.Bitstring.matchTail]
+            split
+            · simp only [show ((w : Int).toNat = w) from by simp, h]
+              rw [decide_eq_true (by exact ⟨Int.zero_le_ofNat w, trivial⟩)]
+            · omega
+          have hmiB8 : ∀ (bytes : ByteArray) (fin : Fin 8) (hv : Lynx.Term.Bitstring.Valid bytes fin), fin = 0 → 1 ≤ bytes.size →
+              Lynx.Term.Bitstring.matchInteger (Lynx.Term.bitstring bytes fin hv) (Lynx.Term.integer 8) 1 false false
+                = some (Lynx.Term.integer (Lynx.Term.Bitstring.decodeInteger ((Lynx.Term.Bitstring.toBits bytes 0).take 8) false),
+                        Lynx.Term.Bitstring.ofBits ((Lynx.Term.Bitstring.toBits bytes 0).drop 8)) := by
+            intro bytes fin hv hfin hsz
+            have hsubj : Lynx.Term.bitstring bytes fin hv
+                = Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.toBits bytes 0) := by
+              have h0 : fin = (0 : Fin 8) := hfin
+              subst h0
+              rw [Lynx.Term.Bitstring.ofBits_toBits_aligned]
+            rw [hsubj]
+            exact Lynx.Term.Bitstring.matchInteger_take _ 8 (by
+              rw [Lynx.Term.Bitstring.toBits_length_aligned]
+              omega)
           simp [hpack, hbase, hpad, hseg16, hseg12, hseg20, hseg4, hseg62, hseg2, hmi20, hmi12, hmi62, hmi32, Lynx.Term.Bitstring.append_bits, Lynx.Term.Bitstring.ofBits_bitSize, Lynx.Term.Bitstring.matchEnd_bits, List.append_nil, List.take_append, List.drop_append, List.length_append]
           simp only [hofBits]
           simp only [hbinU2, hsizeU2, hsizeU3, ↓reduceIte, decide_eq_true_eq]
@@ -163,6 +214,26 @@ defmodule AshStrangler.Laws.UuidV8Test do
             | split <;> (first | omega | simp_all [↓decide, hc, hbinU2, hpad, hsizeU3] | simp [↓decide, hbinU2, hpad])
             | simp_all [↓decide, hc, hbinU2, hpad, hsizeU3]
             | simp [↓decide, hc, hbinU2, hpad]
+          have hszDrop2 : ∀ (bytes : ByteArray) (k : Nat),
+              ((bytes.data.toList.drop k).toArray).size = bytes.size - k := by
+            intro bytes k
+            simp [Array.size, ByteArray.size, List.length_drop, -Array.length_toList]
+          have hbinP2 : ∀ (bits : List Bool) (fin : Fin 8) {q : Lynx.Term.Bitstring.Valid (Lynx.Term.Bitstring.pack bits) fin} (w : Nat), fin = 0 → w * 8 ≤ ((bits.length + 7) / 8) * 8 →
+              Lynx.Term.Bitstring.matchBinary (Lynx.Term.bitstring (Lynx.Term.Bitstring.pack bits) fin q) (Lynx.Term.integer w) 8
+                = some (Lynx.Term.bitstring ⟨((Lynx.Term.Bitstring.pack bits).data.toList.take w).toArray⟩ 0 (Lynx.Term.Bitstring.valid_aligned _),
+                        Lynx.Term.bitstring ⟨((Lynx.Term.Bitstring.pack bits).data.toList.drop w).toArray⟩ 0 (Lynx.Term.Bitstring.valid_aligned _)) := by
+            intro bits fin q w hfin hw
+            subst hfin
+            refine hbinB _ (0 : Fin 8) q w rfl ?_
+            rw [Lynx.Term.Bitstring.pack_size bits]
+            exact hw
+          simp [hszDrop2, Lynx.Term.Bitstring.matchBinary, Lynx.Term.Bitstring.matchTail, Lynx.Term.Bitstring.matchInteger, AshStrangler.UuidV8.«format/1», AshStrangler.UuidV8.«-format/1-fun-0-/1», Elixir.Enum.«map_join/3», Elixir.Enum.«map_intersperse/3», Elixir.Enum.«map_intersperse_list/3», Elixir.Enum.«-map_join/3-fun-0-/2», Elixir.Base.«encode16/2», Elixir.Base.«encode16lower/2», Elixir.Keyword.«get/3», Erlang.erlang.«iolist_to_binary/1», Lynx.Conversions.iodataBytes, Lynx.Term.Bitstring.bitSize, Lynx.apply_eq, ↓decide, hc, hbinU2, hsizeU3, Lynx.Term.Bitstring.integerBits_length, Lynx.Term.Bitstring.pack_size, List.length_append]
+          repeat (first
+            | split <;> (first
+                | omega
+                | simp_all [hszDrop2, Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack_size, List.length_drop, List.length_append, Lynx.Term.Bitstring.integerBits_length, ↓decide, hc, hbinU2, hsizeU3]
+                | simp [hszDrop2, ↓decide, hc, hbinU2, hsizeU3, Array.size, ByteArray.size, List.length_drop, -Array.length_toList])
+            | omega)
         | _ => simp [«part_round_trip_32:requires/1»] at requires⟩
       """
     )
