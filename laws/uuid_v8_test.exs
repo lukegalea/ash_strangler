@@ -25,6 +25,7 @@ defmodule AshStrangler.Laws.UuidV8Test do
   laws "uuid v8 part round trip",
     options: [maxHeartbeats: 4_000_000, maxRecDepth: 40_000] do
     cutoff_impls(Enumerable, except: [List])
+    postlude "postlude"
     cutoff(&Elixir.Kernel.inspect/1)
     cutoff(&Elixir.Kernel.inspect/2)
     cutoff(&Elixir.Kernel.struct!/2)
@@ -234,6 +235,9 @@ defmodule AshStrangler.Laws.UuidV8Test do
                 | simp_all [hszDrop2, Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack_size, List.length_drop, List.length_append, Lynx.Term.Bitstring.integerBits_length, ↓decide, hc, hbinU2, hsizeU3]
                 | simp [hszDrop2, ↓decide, hc, hbinU2, hsizeU3, Array.size, ByteArray.size, List.length_drop, -Array.length_toList])
             | omega)
+          first
+            | simp only [hpairInst]
+            | skip
         | _ => simp [«part_round_trip_32:requires/1»] at requires⟩
       """
     )
