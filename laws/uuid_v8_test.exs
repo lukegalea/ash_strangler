@@ -249,7 +249,7 @@ defmodule AshStrangler.Laws.UuidV8Test do
                 | omega)
               first
               | set_option maxHeartbeats 4000000000 in set_option maxRecDepth 100000 in simp [hifTakenNe, hifDropNe, List.length_append, Lynx.Term.Bitstring.integerBits_length, Nat.reduceAdd, Nat.reduceDiv, Nat.reduceSub, Nat.reduceMul]
-              | set_option maxHeartbeats 4000000000 in set_option maxRecDepth 100000 in simp [hszD2, htakeLen, hszDrop, Lynx.Term.Bitstring.pack_size, hpackLen, Array.size_eq_length_toList, ByteArray.size, List.length_drop, Nat.reduceAdd, Nat.reduceSub, Nat.reduceDiv, Nat.reduceMul, vreduceIte, vdecide, ↓decide]
+              | set_option maxHeartbeats 4000000000 in set_option maxRecDepth 100000 in simp only [ByteArray.size, Array.size_eq_length_toList, List.length_take]
               | skip
             | _ => simp [«part_round_trip_32:requires/1»] at requires
             trace_state
