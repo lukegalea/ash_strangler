@@ -94,7 +94,7 @@ defmodule AshStrangler.MixProject do
       # Only the `laws` env compiles Lynx, and compiling it builds Lean: a default `mix test`
       # needs no Lean toolchain. `MIX_ENV=laws mix test laws --only laws` is the proof run.
       {:lynx,
-       github: "josevalim/lynx", ref: "88f26c2cc842858e4eb74a0546c8af69e8e0e13d", only: :laws},
+       github: "josevalim/lynx", ref: "fc77a1e01ff6b2d2d3083dc29565ba83684805c0", only: :laws},
       # Optional rather than dev-only, because `AshStrangler.Diagram.Mapping`
       # and `mix ash_strangler.gen.diagram` are built on it and a consumer has
       # to be able to reach them. Optional keeps it out of the dependency tree
