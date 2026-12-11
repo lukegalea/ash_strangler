@@ -249,6 +249,7 @@ defmodule AshStrangler.Laws.UuidV8Test do
             simp only [hifNe, hpackDropNe, hszD2, hszDrop, Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack_size, List.length_append, Lynx.Term.Bitstring.integerBits_length, hpackLen, Array.size_eq_length_toList, List.length_drop, ByteArray.size, Nat.reduceAdd, Nat.reduceSub, Nat.reduceDiv, Nat.reduceMul, if_neg (hguard4 n), if_neg (hguard6 n), if_neg (hguard8 n), if_neg (hguard10 n), vreduceIte, vdecide, ↓decide]
             trace_state
             first | simp only [Lynx.apply_eq] | skip
+            first | set_option maxRecDepth 100000 in simp only [Lynx.Dispatcher.pure_pure, Elixir.Enum.«map_join/3», Elixir.Enum.«-map_join/3-fun-0-/1», AshStrangler.UuidV8.«decode/4», AshStrangler.UuidV8.«strip_hyphens/1», Elixir.Base.«encode16/2», Elixir.Base.«encode16lower/2», Elixir.Keyword.«get/3», Erlang.erlang.«iolist_to_binary/1», Lynx.Conversions.iodataBytes] | skip
             trace_state
             first | set_option maxRecDepth 50000 in simp only [Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack_size, List.length_append, Lynx.Term.Bitstring.integerBits_length, Lynx.Dispatcher.pure_pure] | skip
             trace_state
