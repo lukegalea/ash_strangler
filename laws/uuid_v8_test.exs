@@ -217,6 +217,10 @@ defmodule AshStrangler.Laws.UuidV8Test do
               simp only [hbinU2, hsizeU2, hsizeU3, ↓reduceIte, decide_eq_true_eq]
               simp only [← hofBits]
               simp [hpad, hseg62, hseg16, hseg12, hseg20, hseg4, hseg2, hmi20, hmi12, hmi62, hmi32, Lynx.Term.Bitstring.append_bits, Lynx.Term.Bitstring.matchEnd_bits, List.append_nil, List.take_append, List.drop_append, List.length_append, Except.bind, Lynx.Term.Bitstring.integerBits_length]
+              have hlenQ : ∀ (bits : List Bool), bits.length = 128 →
+                  List.length (Lynx.Term.Bitstring.pack bits).data.toList = 16 := by
+                intro bits hb
+                simp [hb, Lynx.Term.Bitstring.pack_size]
               first
                 | split <;> (first | omega | simp_all [hifTakenNe, hifDropNe, Lynx.Term.Bitstring.pack_size, List.length_append, Lynx.Term.Bitstring.integerBits_length, hpackLen, ↓decide, hc, hbinU2, hpad, hsizeU3] | simp [↓decide, hbinU2, hpad])
                 | simp_all [hpackLen, ↓decide, hc, hbinU2, hpad, hsizeU3]
@@ -247,10 +251,21 @@ defmodule AshStrangler.Laws.UuidV8Test do
                     | set_option maxHeartbeats 4000000000 in simp_all [hifTakenNe, Lynx.Term.Bitstring.bitSize, hbitSizeWhole, hbitSizeWhole0, htakenNe0, Lynx.Dispatcher.pure_pure, AshStrangler.UuidV8.«format/1», AshStrangler.UuidV8.«-format/1-fun-0-/1», Elixir.Enum.«map_join/3», Elixir.Enum.«-map_join/3-fun-0-/1», Elixir.Enum.«map_intersperse/3», AshStrangler.UuidV8.«decode/4», AshStrangler.UuidV8.«strip_hyphens/1», hdecAll, hmpad, hmi20, hmi12, hmi62, hmi32, hofBits, hbinU2, hsizeU2, hsizeU3, hszD2, hpackDropNe, hifDropNe, hpackLen, hszDrop, Nat.reduceAdd, Nat.reduceSub, Nat.reduceDiv, Nat.reduceMul, Array.size_eq_length_toList, ByteArray.size, hszD2, Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack_size, List.length_drop, List.length_append, Lynx.Term.Bitstring.integerBits_length, ↓decide, hc, hbinU2, hsizeU3]
                     | set_option maxHeartbeats 4000000000 in set_option maxRecDepth 100000 in simp [Lynx.Term.Bitstring.bitSize, hbitSizeWhole, hbitSizeWhole0, htakenNe0, Lynx.Dispatcher.pure_pure, AshStrangler.UuidV8.«format/1», AshStrangler.UuidV8.«-format/1-fun-0-/1», Elixir.Enum.«map_join/3», Elixir.Enum.«-map_join/3-fun-0-/1», Elixir.Enum.«map_intersperse/3», AshStrangler.UuidV8.«decode/4», AshStrangler.UuidV8.«strip_hyphens/1», hdecAll, hmpad, hmi20, hmi12, hmi62, hmi32, hofBits, hbinU2, hsizeU2, hsizeU3, hszD2, hpackDropNe, hifDropNe, Lynx.Term.Bitstring.pack_size, List.length_append, Lynx.Term.Bitstring.integerBits_length, hpackLen, hpackLen, Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack_size, List.length_append, Lynx.Term.Bitstring.integerBits_length, hszD2, ↓decide, hc, hbinU2, hsizeU3, Array.size, ByteArray.size, List.length_drop, -Array.length_toList])
                 | omega)
-              first
-              | set_option maxHeartbeats 4000000000 in set_option maxRecDepth 100000 in simp [hifTakenNe, hifDropNe, List.length_append, Lynx.Term.Bitstring.integerBits_length, Nat.reduceAdd, Nat.reduceDiv, Nat.reduceSub, Nat.reduceMul]
-              | set_option maxHeartbeats 4000000000 in set_option maxRecDepth 100000 in simp only [ByteArray.size, Array.size_eq_length_toList, List.length_take]
-              | skip
+              have hlenQ2 : ∀ (bits : List Bool), bits.length = 128 →
+                  List.length (Lynx.Term.Bitstring.pack bits).data.toList = 16 := by
+                intro bits hb
+                simp [hb, Lynx.Term.Bitstring.pack_size]
+              have hne : ∀ (bytes : ByteArray) (k : Nat), k < bytes.size →
+                  ¬(({ data := (List.drop k bytes.data.toList).toArray } : ByteArray) = ByteArray.empty) := by
+                intro bytes k hk
+                simp only [ByteArray.ext_iff]
+                simp
+                omega
+              rw [if_neg (hne _ 4 (by
+                simp only [ByteArray.size, List.size_toArray, List.length_drop, hlenQ2, Lynx.Term.Bitstring.integerBits_length, List.length_append]
+                omega))]
+              simp only [ByteArray.size, List.size_toArray, List.length_drop, hlenQ2, hne, Lynx.Term.Bitstring.integerBits_length, List.length_append, Nat.reduceMul]
+              omega
             | _ => simp [«part_round_trip_32:requires/1»] at requires
             trace_state
             simp only [hifDropNe, hpackDropNe, hszD2, hszDrop, Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack_size, List.length_append, Lynx.Term.Bitstring.integerBits_length, hpackLen, Array.size_eq_length_toList, List.length_drop, ByteArray.size, Nat.reduceAdd, Nat.reduceSub, Nat.reduceDiv, Nat.reduceMul, if_neg (hguard4 n), if_neg (hguard6 n), if_neg (hguard8 n), if_neg (hguard10 n), vreduceIte, vdecide, ↓decide]
