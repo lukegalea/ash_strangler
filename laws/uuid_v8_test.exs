@@ -266,7 +266,12 @@ defmodule AshStrangler.Laws.UuidV8Test do
               rw [if_pos (by decide : (16 : Nat) ≤ 96)]
               set_option maxHeartbeats 4000000000 in set_option maxRecDepth 1000000 in simp only [Lynx.Term.Bitstring.extract]
               simp only [ByteArray.size, List.size_toArray, List.length_drop, hlenQ2, hszD2, Lynx.Term.Bitstring.integerBits_length, List.length_append, Nat.reduceMul, Nat.reduceSub, ↓decide, ↓reduceIte, decide_eq_true_eq, hbinB, hmtB, hmiB8, hbinU2, hsizeU3]
+              rw [if_neg (hne _ 6 (by simp [Lynx.Term.Bitstring.pack_size, hlenQ2, Lynx.Term.Bitstring.integerBits_length, List.length_append]))]
+              rw [if_pos (by
+                simp only [Array.size_eq_length_toList, hlenQ2, hszD2, List.size_toArray, List.length_drop, Lynx.Term.Bitstring.integerBits_length, List.length_append, Nat.reduceMul, ↓decide, decide_eq_true_eq]
+                omega)]
               omega
+              set_option maxHeartbeats 4000000000 in set_option maxRecDepth 1000000 in simp only [Lynx.Term.Bitstring.extract]
             | _ => simp [«part_round_trip_32:requires/1»] at requires
             trace_state
             simp only [hifDropNe, hpackDropNe, hszD2, hszDrop, Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack_size, List.length_append, Lynx.Term.Bitstring.integerBits_length, hpackLen, Array.size_eq_length_toList, List.length_drop, ByteArray.size, Nat.reduceAdd, Nat.reduceSub, Nat.reduceDiv, Nat.reduceMul, if_neg (hguard4 n), if_neg (hguard6 n), if_neg (hguard8 n), if_neg (hguard10 n), vreduceIte, vdecide, ↓decide]
