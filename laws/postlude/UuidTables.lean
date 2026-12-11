@@ -153,6 +153,66 @@ theorem hifNe : ∀ (b : ByteArray) (v : Nat), ¬ (b = ByteArray.empty) → ((if
   intro b v h
   simp [h]
 
+
+/-- The dropped suffix of a packed 128-bit chain is never empty, for any field boundary. -/
+theorem hdropNeLen : ∀ (bits : List Bool) (k : Nat), bits.length = 128 → k < 16 →
+    ¬ ({ data := (List.drop k (Lynx.Term.Bitstring.pack bits).data.toList).toArray } : ByteArray) = ByteArray.empty := by
+  intro bits k hbits hk
+  exact hpackDropNe bits k (by rw [hbits]; simp; omega)
+
+/-- The byte-count guard of a dropped suffix collapses to its else-branch. -/
+theorem hifDropNe : ∀ (bits : List Bool) (k : Nat) (hbits : bits.length = 128) (hk : k < 16) (v : Nat),
+    (if ({ data := (List.drop k (Lynx.Term.Bitstring.pack bits).data.toList).toArray } : ByteArray) = ByteArray.empty then 0 else v) = v := by
+  intro bits k hbits hk v
+  exact hifNe _ _ (hdropNeLen bits k hbits hk)
+
+/-- A non-empty bitstring aligned to a whole byte has its full byte count as bit size. -/
+theorem htakenNe : ∀ (bits : List Bool) (k : Nat), bits.length = 128 → k < 16 → k > 0 →
+    ¬ ({ data := (List.take k (Lynx.Term.Bitstring.pack bits).data.toList).toArray } : ByteArray) = ByteArray.empty := by
+  intro bits k hbits hk hpos heq
+  have hs : ByteArray.size ({ data := (List.take k (Lynx.Term.Bitstring.pack bits).data.toList).toArray } : ByteArray) = ByteArray.size ByteArray.empty :=
+    congrArg ByteArray.size heq
+  rw [show ByteArray.size ByteArray.empty = 0 from rfl] at hs
+  have hlen : ByteArray.size ({ data := (List.take k (Lynx.Term.Bitstring.pack bits).data.toList).toArray } : ByteArray) = k := by
+    simp only [ByteArray.size, Array.size_eq_length_toList, List.length_take]
+    simp [hbits, Lynx.Term.Bitstring.pack_size]
+    omega
+  omega
+
+theorem hifTakenNe : ∀ (bits : List Bool) (k : Nat) (v : Nat), bits.length = 128 → k < 16 → k > 0 →
+    (if ({ data := (List.take k (Lynx.Term.Bitstring.pack bits).data.toList).toArray } : ByteArray) = ByteArray.empty then 0 else v) = v :=
+  fun bits k v hbits hk hpos => hifNe _ _ (htakenNe bits k hbits hk hpos)
+
+theorem hbitSizeWhole0 : ∀ (bytes : ByteArray), bytes.size ≠ 0 →
+    (if bytes = ByteArray.empty then 0 else bytes.size * 8) = bytes.size * 8 := by
+  intro bytes hne
+  have h1 : bytes = ByteArray.empty → bytes.size = 0 := by
+    intro heq
+    rw [heq]
+    rfl
+  by_cases hbe : bytes = ByteArray.empty
+  · exact absurd (h1 hbe) hne
+  · simp [hbe]
+
+theorem htakenNe0 : ∀ (bytes : ByteArray) (n : Nat), n > 0 → n ≤ bytes.size →
+    (if ({ data := (List.take n bytes.data.toList).toArray } : ByteArray) = ByteArray.empty then 0 else bytes.size * 8)
+      = bytes.size * 8 := by
+  intro bytes n hpos hle
+  have hb : ({ data := (List.take n bytes.data.toList).toArray } : ByteArray) ≠ ByteArray.empty := by
+    intro heq
+    have hsz : ByteArray.size { data := (List.take n bytes.data.toList).toArray } = ByteArray.size ByteArray.empty := by
+      rw [heq]
+    rw [show ByteArray.size ByteArray.empty = 0 from rfl] at hsz
+    simp only [ByteArray.size, Array.size_eq_length_toList, List.length_take] at hsz
+    have h2 : bytes.data.toList.length = bytes.size := rfl
+    omega
+  rw [hifNe _ _ hb]
+
+theorem hbitSizeWhole : ∀ (bytes : ByteArray) (f : Fin 8), bytes.size ≠ 0 → f = 0 →
+    (if bytes.size = 0 then 0 else if f = 0 then bytes.size * 8 else (bytes.size - 1) * 8 + f.val)
+      = bytes.size * 8 := by
+  intro bytes f hne hf
+  simp [hne, hf]
 theorem hdecNe : ∀ {p : Prop} {d : Decidable p}, ¬ p → (decide p = false) := by
   intro p d h
   exact decide_eq_false_iff_not.mpr h
