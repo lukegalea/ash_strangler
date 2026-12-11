@@ -243,27 +243,30 @@ defmodule AshStrangler.Laws.UuidV8Test do
                     | simp_all [hszD2, Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack_size, List.length_drop, List.length_append, Lynx.Term.Bitstring.integerBits_length, ↓decide, hc, hbinU2, hsizeU3]
                     | simp [hszD2, ↓decide, hc, hbinU2, hsizeU3, Array.size, ByteArray.size, List.length_drop, -Array.length_toList])
                 | omega)
-            first | set_option maxRecDepth 100000 in simp only [Nat.reduceAdd, Nat.reduceSub, Nat.reduceDiv, Nat.reduceMul, ↓reduceIte, ↓decide, AshStrangler.UuidV8.«-format/1-fun-0-/1», Erlang.program.«Elixir.Enum:-map_join/3-fun-0-/1».pure, if_neg (hguard4 j), if_neg (hguard6 j), if_neg (hguard8 j), if_neg (hguard10 n), Erlang.erlang.«=</2_integers», Erlang.erlang.«>=/2_integers», Int.reduceLE, Std.le_refl, Int.zero_le_ofNat] | skip
+            trace_state
+            simp only [hpackLen, Array.size_eq_length_toList, List.length_drop, ByteArray.size, Nat.reduceAdd, Nat.reduceSub, Nat.reduceDiv, Nat.reduceMul, if_neg (hguard4 n), if_neg (hguard6 n), if_neg (hguard8 n), if_neg (hguard10 n), ↓decide]
             first | simp only [Lynx.apply_eq] | skip
-            first | set_option maxRecDepth 100000 in set_option maxHeartbeats 4000000000 in set_option maxRecDepth 50000 in simp only [Lynx.Dispatcher.pure_pure] | skip
+            first | set_option maxRecDepth 50000 in simp only [Lynx.Dispatcher.pure_pure] | skip
             first | simp only [Lynx.Except.pure_eq_ok] | skip
             first | simp only [AshStrangler.UuidV8.«format/1», AshStrangler.UuidV8.«-format/1-fun-0-/1»] | skip
-            first | set_option maxRecDepth 100000 in set_option maxHeartbeats 4000000000 in set_option maxRecDepth 50000 in simp only [Elixir.Base.«encode16/2», Elixir.Base.«encode16lower/2», Elixir.Keyword.«get/3»] | skip
+            first | set_option maxRecDepth 50000 in simp only [Elixir.Base.«encode16/2», Elixir.Base.«encode16lower/2», Elixir.Keyword.«get/3»] | skip
             first | simp only [Erlang.erlang.«iolist_to_binary/1», Lynx.Conversions.iodataBytes] | skip
             first | simp only [hmpad, hmi20, hmi12, hmi62, hmi32, hofBits, Lynx.Term.Bitstring.matchBinary, Lynx.Term.Bitstring.matchTail, Lynx.Term.Bitstring.matchInteger, Lynx.Term.Bitstring.bitSize] | skip
             first | simp only [Lynx.Except.andAlso, Except.bind, ↓Lynx.Except.bindReturned] | skip
             first | simp only [hdecAll] | skip
             first | simp only [hpackLen, Array.size_eq_length_toList, ByteArray.size, List.length_drop, List.length_append, Lynx.Term.Bitstring.integerBits_length, Lynx.Term.Bitstring.pack_size] | skip
             first | simp only [hc, hbinU2, hsizeU3, ↓decide] | skip
-            first | set_option maxRecDepth 100000 in set_option maxHeartbeats 4000000000 in set_option maxRecDepth 100000 in simp only [Nat.reduceAdd, Nat.reduceSub, Nat.reduceDiv, Nat.reduceMul, ↓reduceIte, ↓decide, AshStrangler.UuidV8.«-format/1-fun-0-/1», Erlang.program.«Elixir.Enum:-map_join/3-fun-0-/1».pure, if_neg (hguard4 n), if_neg (hguard6 n), if_neg (hguard8 n), if_neg (hguard10 n), Erlang.erlang.«=</2_integers», Erlang.erlang.«>=/2_integers», Int.reduceLE, Std.le_refl, Int.zero_le_ofNat] | skip
+            first | set_option maxRecDepth 100000 in simp only [Nat.reduceAdd, Nat.reduceSub, Nat.reduceDiv, Nat.reduceMul, ↓reduceIte, ↓decide, AshStrangler.UuidV8.«-format/1-fun-0-/1», Erlang.program.«Elixir.Enum:-map_join/3-fun-0-/1».pure, if_neg (hguard4 n), if_neg (hguard6 n), if_neg (hguard8 n), if_neg (hguard10 n), Erlang.erlang.«=</2_integers», Erlang.erlang.«>=/2_integers», Int.reduceLE, Std.le_refl, Int.zero_le_ofNat] | skip
             repeat (first
+              | set_option maxRecDepth 100000 in simp only [Nat.reduceAdd, Nat.reduceSub, Nat.reduceDiv, Nat.reduceMul, ↓reduceIte, ↓decide, AshStrangler.UuidV8.«-format/1-fun-0-/1», Erlang.program.«Elixir.Enum:-map_join/3-fun-0-/1».pure, if_neg (hguard4 n), if_neg (hguard6 n), if_neg (hguard8 n), if_neg (hguard10 n), Erlang.erlang.«=</2_integers», Erlang.erlang.«>=/2_integers», Int.reduceLE, Std.le_refl, Int.zero_le_ofNat]
               | split <;> (first
-                  | set_option maxRecDepth 100000 in simp only [Nat.reduceAdd, Nat.reduceSub, Nat.reduceDiv, Nat.reduceMul, ↓reduceIte, ↓decide, AshStrangler.UuidV8.«-format/1-fun-0-/1», Erlang.program.«Elixir.Enum:-map_join/3-fun-0-/1».pure, if_neg (hguard4 n), if_neg (hguard6 n), if_neg (hguard8 n), if_neg (hguard10 n), Erlang.erlang.«=</2_integers», Erlang.erlang.«>=/2_integers», Int.reduceLE, Std.le_refl, Int.zero_le_ofNat]
                   | omega
-                  | exact absurd (by assumption) (hpackDropNe _ 4
-                      (by simp [Lynx.Term.Bitstring.integerBits_length, List.length_append]))
-                  | simp_all [hszD2, Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack_size, List.length_drop, List.length_append, Lynx.Term.Bitstring.integerBits_length, ↓decide, hc, hbinU2, hsizeU3]
-                  | simp [hszD2, ↓decide, hc, hbinU2, hsizeU3, Array.size, ByteArray.size, List.length_drop, -Array.length_toList])
+                  | simp only [hdecAll, hmpad, hmi20, hmi12, hmi62, hmi32, hofBits, hpackLen, Array.size_eq_length_toList, List.length_drop, ByteArray.size, Nat.reduceAdd, Nat.reduceSub, Nat.reduceDiv, Nat.reduceMul, ↓reduceIte, ↓decide, if_neg (hguard4 n), if_neg (hguard6 n), if_neg (hguard8 n), if_neg (hguard10 n)] <;> omega
+                  | exact absurd (by assumption) (hguard4 n)
+                  | exact absurd (by assumption) (hguard6 n)
+                  | exact absurd (by assumption) (hguard8 n)
+                  | exact absurd (by assumption) (hguard10 n)
+                  | simp_all [↓decide])
               | omega)
             first
               | exact absurd (by assumption) (hguard4 n)
@@ -287,7 +290,6 @@ defmodule AshStrangler.Laws.UuidV8Test do
             first
               | set_option maxRecDepth 50000 in simp only [AshStrangler.UuidV8.«decode/4», AshStrangler.UuidV8.«strip_hyphens/1», AshStrangler.UuidV8.«split/1», AshStrangler.UuidV8.«unpack/2», Elixir.Base.«decode16mixed!/1», hdecFix, hpairInst, htab4, hmi32, hmi20, hmi12, hmi62, hmpad, hdecAll, hofBits, ↓reduceIte, ↓decide, Nat.reduceAdd, Nat.reduceSub, Nat.reduceDiv, Nat.reduceMul, Array.size_eq_length_toList, List.length_drop, ByteArray.size, hpackLen]
               | skip
-            trace_state
             repeat (first
               | set_option maxRecDepth 100000 in simp only [AshStrangler.UuidV8.«decode/4», AshStrangler.UuidV8.«strip_hyphens/1», AshStrangler.UuidV8.«split/1», AshStrangler.UuidV8.«unpack/2», Elixir.Base.«decode16mixed!/1», hdecFix, hpairInst, htab4, hmi32, hmi20, hmi12, hmi62, hmpad, hdecAll, hofBits, ↓reduceIte, ↓decide, Nat.reduceAdd, Nat.reduceSub, Nat.reduceDiv, Nat.reduceMul, Array.size_eq_length_toList, List.length_drop, ByteArray.size, hpackLen, Lynx.Term.Bitstring.matchInteger, Lynx.Term.Bitstring.matchBinary, Lynx.Term.Bitstring.matchTail, Lynx.Term.Bitstring.bitSize, Lynx.Dispatcher.pure_pure, Erlang.program.«Elixir.AshStrangler.UuidV8:-format/1-fun-0-/1».pure, AshStrangler.UuidV8.«-format/1-fun-0-/1», Elixir.Enum.«map_join/3», Elixir.Enum.«map_intersperse/3», Elixir.Enum.«map_intersperse_list/3», Elixir.Enum.«-map_join/3-fun-0-/2», Elixir.Base.«encode16/2», Elixir.Base.«encode16lower/2», Elixir.Keyword.«get/3», Erlang.erlang.«iolist_to_binary/1», Lynx.Conversions.iodataBytes, ↓Lynx.Except.guardReturned, Erlang.erlang.«is_list/1».eq_2, Lynx.Except.pure_eq_ok, Except.bind, ↓Lynx.Except.bindReturned, Lynx.Term.compare_atoms, Lynx.Term.equal_eq_decide, Lynx.Term.compare_eq_nil, Erlang.erlang.«==/2», if_neg (hguard4 n), if_neg (hguard6 n), if_neg (hguard8 n), if_neg (hguard10 n)]
               | split <;> (first
@@ -298,7 +300,6 @@ defmodule AshStrangler.Laws.UuidV8Test do
                   | exact absurd (by assumption) (hguard10 n)
                   | simp_all [↓decide])
               | omega)
-            trace_state
             | _ => simp [«part_round_trip_32:requires/1»] at requires
       ⟩
 
