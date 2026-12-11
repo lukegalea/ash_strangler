@@ -220,7 +220,7 @@ defmodule AshStrangler.Laws.UuidV8Test do
               first
                 | split <;> (first | omega | simp_all [hifTakenNe, hifDropNe, Lynx.Term.Bitstring.pack_size, List.length_append, Lynx.Term.Bitstring.integerBits_length, hpackLen, ↓decide, hc, hbinU2, hpad, hsizeU3] | simp [↓decide, hbinU2, hpad])
                 | simp_all [hpackLen, ↓decide, hc, hbinU2, hpad, hsizeU3]
-                | set_option maxHeartbeats 4000000000 in set_option maxRecDepth 100000 in simp [Lynx.Term.Bitstring.bitSize, hbitSizeWhole, hbitSizeWhole0, htakenNe0, Lynx.Dispatcher.pure_pure, AshStrangler.UuidV8.«format/1», AshStrangler.UuidV8.«-format/1-fun-0-/1», Elixir.Enum.«map_join/3», Elixir.Enum.«-map_join/3-fun-0-/1», Elixir.Enum.«map_intersperse/3», AshStrangler.UuidV8.«decode/4», AshStrangler.UuidV8.«strip_hyphens/1», hdecAll, hmpad, hmi20, hmi12, hmi62, hmi32, hofBits, hbinU2, hsizeU2, hsizeU3, hszD2, hpackDropNe, hifDropNe, Lynx.Term.Bitstring.pack_size, List.length_append, Lynx.Term.Bitstring.integerBits_length, hpackLen, hpackLen, ↓decide, hc, hbinU2, hpad]
+                | set_option maxHeartbeats 4000000000 in set_option maxRecDepth 100000 in simp [hifDropNe, List.length_append, Lynx.Term.Bitstring.integerBits_length, Nat.reduceAdd, Nat.reduceDiv, Nat.reduceSub, Nat.reduceMul]
               have hszD2 : ∀ (bytes : ByteArray) (k : Nat),
                   ((bytes.data.toList.drop k).toArray).size = bytes.size - k := by
                 intro bytes k
