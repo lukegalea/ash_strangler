@@ -287,7 +287,7 @@ defmodule AshStrangler.Laws.UuidV8Test do
               simp only [Elixir.Enum.«-map_join/3-fun-0-/2», Except.bind, pure_bind, reduceCtorEq, ↓reduceIte]
               simp only [Erlang.program.«Elixir.AshStrangler.UuidV8:-format/1-fun-0-/1».pure]
               set_option maxRecDepth 1000000 in simp only [Lynx.Dispatcher.ofTable, Lynx.Dispatcher.pure, Lynx.Dispatcher.step, Lynx.Dispatcher.lookup]
-              set_option maxHeartbeats 4000000000 in set_option maxRecDepth 100000000 in simp only [AshStrangler.UuidV8.«-format/1-fun-0-/1», Elixir.Base.«encode16/2», Elixir.Base.«encode16lower/2», Elixir.Keyword.«get/3», ↓reduceIte, reduceCtorEq]
+              set_option maxRecDepth 20000 in simp (config := { maxSteps := 10000000 }) only [AshStrangler.UuidV8.«-format/1-fun-0-/1», Elixir.Base.«encode16/2», Elixir.Base.«encode16lower/2», Elixir.Keyword.«get/3», ↓reduceIte, reduceCtorEq]
               first | simp only [Lynx.apply_eq] | skip
               first | set_option maxRecDepth 100000 in simp only [Lynx.Dispatcher.pure_pure, Elixir.Enum.«map_join/3», Elixir.Enum.«-map_join/3-fun-0-/1», AshStrangler.UuidV8.«decode/4», AshStrangler.UuidV8.«strip_hyphens/1», Elixir.Base.«encode16/2», Elixir.Base.«encode16lower/2», Elixir.Keyword.«get/3», Erlang.erlang.«iolist_to_binary/1», Lynx.Conversions.iodataBytes] | skip
               first | set_option maxRecDepth 50000 in simp only [Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack_size, List.length_append, Lynx.Term.Bitstring.integerBits_length, Lynx.Dispatcher.pure_pure] | skip
