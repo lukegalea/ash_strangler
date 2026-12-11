@@ -271,14 +271,17 @@ defmodule AshStrangler.Laws.UuidV8Test do
                 simp only [Array.size_eq_length_toList, hlenQ2, hszD2, List.size_toArray, List.length_drop, Lynx.Term.Bitstring.integerBits_length, List.length_append, Nat.reduceMul, ↓decide, decide_eq_true_eq]
                 omega)]
               set_option maxHeartbeats 4000000000 in set_option maxRecDepth 1000000 in simp only [Lynx.Term.Bitstring.extract]
-              rw [if_neg (by
+              have hneG : ∀ (l : List UInt8) (k : Nat), k < l.length →
+                  ¬(({ data := (List.drop k l).toArray } : ByteArray) = ByteArray.empty) := by
+                intro l k hk
                 simp only [ByteArray.ext_iff]
-                simp [List.length_drop, Lynx.Term.Bitstring.pack_size, Lynx.Term.Bitstring.integerBits_length, List.length_append]
-                omega)]
-              rw [if_pos (by
-                simp only [Array.size_eq_length_toList, hlenQ2, hszD2, List.size_toArray, List.length_drop, Lynx.Term.Bitstring.integerBits_length, List.length_append, Nat.reduceMul, ↓decide, decide_eq_true_eq]
-                omega)]
+                simp
+                omega
+              rw [if_neg (hneG _ (Int.toNat 2) (by
+                simp only [hlenQ2, hszD2, List.size_toArray, List.length_drop, Lynx.Term.Bitstring.integerBits_length, List.length_append, Nat.reduceSub]
+                omega))]
               simp [reduceCtorEq, hlenQ2, hne, List.length_drop, Lynx.Term.Bitstring.integerBits_length, List.length_append]
+              simp only [Elixir.Enum.«map_join/3», Enum.«map_intersperse/3», Enum.«map_intersperse_list/3», Enum.«map_reduce/3», Enum.«any?/2», Enum.«predicate_list/3», Lynx.Except.guard, Lynx.Except.tryWith, Erlang.erlang.«is_list/1», Lynx.Term.Bitstring.toBits, ↓reduceIte]
               omega
             | _ => simp [«part_round_trip_32:requires/1»] at requires
             trace_state
