@@ -273,7 +273,7 @@ defmodule AshStrangler.Laws.UuidV8Test do
               set_option maxHeartbeats 4000000000 in set_option maxRecDepth 1000000 in simp only [Lynx.Term.Bitstring.extract]
               rw [if_neg (by
                 simp only [ByteArray.ext_iff]
-                simp [List.length_drop, hlenQ2, Lynx.Term.Bitstring.integerBits_length, List.length_append]
+                simp [List.length_drop, Lynx.Term.Bitstring.pack_size, Lynx.Term.Bitstring.integerBits_length, List.length_append]
                 omega)]
               rw [if_pos (by
                 simp only [Array.size_eq_length_toList, hlenQ2, hszD2, List.size_toArray, List.length_drop, Lynx.Term.Bitstring.integerBits_length, List.length_append, Nat.reduceMul, ↓decide, decide_eq_true_eq]
