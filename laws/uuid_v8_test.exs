@@ -281,7 +281,7 @@ defmodule AshStrangler.Laws.UuidV8Test do
                 simp only [hlenQ2, hszD2, List.size_toArray, List.length_drop, Lynx.Term.Bitstring.integerBits_length, List.length_append, Nat.reduceSub]
                 omega))]
               simp [reduceCtorEq, hlenQ2, hne, List.length_drop, Lynx.Term.Bitstring.integerBits_length, List.length_append]
-              simp only [Elixir.Enum.«map_join/3», Enum.«map_intersperse/3», Enum.«map_intersperse_list/3», Enum.«map_reduce/3», Enum.«any?/2», Enum.«predicate_list/3», Lynx.Except.guard, Lynx.Except.tryWith, Erlang.erlang.«is_list/1», Lynx.Term.Bitstring.toBits, ↓reduceIte]
+              set_option maxHeartbeats 4000000000 in set_option maxRecDepth 1000000 in simp only [Lynx.Except.guard, Lynx.Except.tryWith, Erlang.erlang.«is_list/1», reduceCtorEq, ↓reduceIte, ↓decide]
               omega
             | _ => simp [«part_round_trip_32:requires/1»] at requires
             trace_state
