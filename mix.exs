@@ -55,6 +55,16 @@ defmodule AshStrangler.MixProject do
       "test/support"
     ]
 
+  # The laws run through the same `mix test` entry point, so `test_helper.exs` runs. The
+  # laws themselves are pure (translation + kernel check, no database), so only the repo
+  # module is needed here; the fixture schemas stay `:test`-only, and several of them
+  # pull in test-only DSLs (`ash_state_machine`) the `:laws` env deliberately lacks.
+  defp elixirc_paths(:laws),
+    do: [
+      "lib",
+      "test/support/test_repo.ex"
+    ]
+
   defp elixirc_paths(_), do: ["lib"]
 
   defp deps do
@@ -81,6 +91,10 @@ defmodule AshStrangler.MixProject do
       # rejects a narrower `:only` than a dependency's own dependents declare
       # with "dependencies have diverged".
       {:stream_data, "~> 1.0"},
+      # Only the `laws` env compiles Lynx, and compiling it builds Lean: a default `mix test`
+      # needs no Lean toolchain. `MIX_ENV=laws mix test laws --only laws` is the proof run.
+      {:lynx,
+       github: "josevalim/lynx", ref: "fc77a1e01ff6b2d2d3083dc29565ba83684805c0", only: :laws},
       # Optional rather than dev-only, because `AshStrangler.Diagram.Mapping`
       # and `mix ash_strangler.gen.diagram` are built on it and a consumer has
       # to be able to reach them. Optional keeps it out of the dependency tree
