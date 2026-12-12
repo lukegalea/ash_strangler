@@ -85,3 +85,47 @@ jobs:
           elixir-version: "1.20.4"
       - run: mix deps.get
       - run: scripts/iron-laws.sh tree
+
+  # The laws: Lynx translates the law and its callees to Lean, the kernel proves them.
+  # Compiling Lynx builds Lean, so this job installs elan; the default suite needs no
+  # Lean toolchain (`lynx` is `only: :laws`). Non-blocking until the laws are routine:
+  # a Lynx or Lean bump can break a proof without changing behaviour, and a re-proof is
+  # its own change. Promoting it is its own change and removes `continue-on-error`.
+  laws:
+    name: laws (non-blocking)
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    env:
+      MIX_ENV: laws
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27.3.4"
+          elixir-version: "1.20.4"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+            ~/.elan
+            deps/lynx/Lean/.lake
+          key: laws-${{ runner.os }}-${{ hashFiles('mix.lock') }}
+          restore-keys: laws-${{ runner.os }}-
+      - name: Install elan
+        run: |
+          curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: mix deps.get
+      - run: mix deps.compile
+      - run: LYNX_EXPORT=tmp/export mix test laws --only laws
+      # Lean's kernel checks every proof as Lynx verifies it, and Lynx refuses `sorry`
+      # and untrusted axioms. This checks the same declarations again with Lean's
+      # independent checkers. The sandbox needs bubblewrap, which the runner lacks;
+      # the axiom audit runs either way.
+      - name: Independent kernel check
+        run: |
+          ls tmp/export/*/*.ndjson
+          for f in tmp/export/*/*.ndjson; do
+            lake --dir deps/lynx/Lean check --paranoid --from-export "$f" --inadvisably-no-sandbox
+          done
