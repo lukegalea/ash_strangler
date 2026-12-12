@@ -100,6 +100,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       MIX_ENV: laws
+      # Lynx runs the Lean verifier in a pool sized by this; a smaller pool keeps the
+      # peak resident set inside a shared runner's memory.
+      LEAN_NUM_THREADS: "2"
     # The laws need no database: `test/test_helper.exs` skips the repo under `:laws`.
     steps:
       - uses: actions/checkout@v4
