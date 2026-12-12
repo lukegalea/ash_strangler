@@ -97,22 +97,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       MIX_ENV: laws
-      DB_HOST: 127.0.0.1
-      DB_USER: postgres
-      DB_PASSWORD: postgres
-    # The laws need no database, but `test/test_helper.exs` provisions one before ExUnit
-    # starts, so the job carries the same server the suite uses.
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
+    # The laws need no database: `test/test_helper.exs` skips the repo under `:laws`.
     steps:
       - uses: actions/checkout@v4
       - uses: erlef/setup-beam@v1
