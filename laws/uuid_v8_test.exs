@@ -60,7 +60,7 @@ defmodule AshStrangler.Laws.UuidV8Test do
           first | simp | skip
           first | simp only [Lynx.Term.Bitstring.decodeInteger_integerBits (w := 32)] | skip
           first | simp only [Except.bind, ↓Lynx.Except.bindReturned, Lynx.Except.pure_eq_ok, pure_bind, reduceCtorEq, ↓reduceIte, Erlang.program.«Elixir.AshStrangler.UuidV8:-unpack/2-fun-0-/2».pure, Elixir.Enum.«map_reduce/3», Elixir.Enum.«-map_reduce/3-fun-0-/3», Elixir.Enum.«-map_reduce/3-anonymous-2-/3», Elixir.Enum.«-map_reduce/3-anonymous-3-/4», Elixir.Enum.«-map_reduce/3-anonymous-4-/3», Elixir.Enum.«-map_reduce/3-lists^foldl/2-/3», Elixir.Enum.«-map_reduce/3-lists^mapfoldl/2-/3», AshStrangler.UuidV8.«-unpack/2-fun-0-/2», AshStrangler.UuidV8.«unpack/2», Lynx.Term.Bitstring.integerBits_length, List.take_length, List.length_map, List.length_range, Lynx.Term.Bitstring.decodeInteger_integerBits (w := 32), Erlang.erlang.«bsl/2», Erlang.erlang.«is_list/1».eq_2, Lynx.Term.Bitstring.extract_some, Lynx.Term.Bitstring.matchTail_bits, Erlang.erlang.«-/2_integers», Int.reduceAdd, Int.reduceSub, Int.reduceMul, Nat.reduceSub, Nat.reduceAdd, ↓decide] | skip
-          first | simp only [Lynx.Term.equal_eq_decide, ↓decide, reduceCtorEq, Bool.and_eq_true, decide_eq_true_eq] | skip
+          first | simp only [Lynx.Term.equal_iff, Lynx.Term.equal_eq_decide, ↓decide, reduceCtorEq, Bool.and_eq_true, decide_eq_true_eq] | skip
           omega
         | _ => simp [«unpack_offset_32:requires/1», Erlang.erlang.«is_integer/1», Lynx.Except.andAlso, Lynx.Except.pure_eq_ok, reduceCtorEq, ↓reduceIte, ↓decide] at requires
         ⟩
