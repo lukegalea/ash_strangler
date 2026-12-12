@@ -94,6 +94,9 @@ jobs:
   laws:
     name: laws (non-blocking)
     continue-on-error: true
+    # A stalled Lean runner must fail the job, not hold the runner for GitHub's
+    # six-hour cap and cancel the whole run with it.
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     env:
       MIX_ENV: laws
