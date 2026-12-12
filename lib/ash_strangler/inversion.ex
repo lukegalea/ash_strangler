@@ -42,12 +42,12 @@ defmodule AshStrangler.Inversion do
   @type arm :: {branch :: atom(), [integer()] | :original}
 
   @typedoc """
-  The union's inversion facts, resolved once: the tenant column, its part columns, the owned
+  The union's inversion facts, resolved once: the tenant attribute, its part columns, the owned
   branch, and every live branch with the tenant key it declares (nil when a branch declares
   none; such a branch contributes no arm).
   """
   @type plan :: %{
-          required(:tenant) => String.t(),
+          required(:tenant) => atom(),
           required(:columns) => [String.t()],
           required(:owned) => atom(),
           required(:branches) => [{atom(), TenantKey.t() | nil}]
