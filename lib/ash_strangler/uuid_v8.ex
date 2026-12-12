@@ -258,9 +258,9 @@ defmodule AshStrangler.UuidV8 do
     # Written as comparisons rather than `estate in 0..0xFFFF`: equivalent for
     # integers — each clause's `is_integer/1` conjunction is what makes the
     # comparison safe — and direct enough that a proof reads it without reaching
-    # for `Range` machinery. (`Range.size/1` in the translation actually comes
-    # from `Enum.sum/1`'s generic Range clause below, and is cut for the law's
-    # list input.)
+    # for `Range` machinery. (`Range.size/1` in the Lynx translation actually
+    # comes from `Enum.sum/1`'s generic Range clause below, not from these
+    # guards.)
     cond do
       not (is_integer(estate) and estate >= 0 and estate <= 0xFFFF) ->
         raise ArgumentError, "estate tag must be an integer in 0..0xFFFF, got: #{inspect(estate)}"
