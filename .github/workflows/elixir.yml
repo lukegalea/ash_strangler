@@ -30,6 +30,10 @@ jobs:
       # legacy schema, and the round-trip property tests read back through a
       # generated Postgres view, so a live server is mandatory.
       postgres: true
+      # This package's laws live in `laws/` under `MIX_ENV=laws`; the shared
+      # `mix test --only laws` job runs in the `:test` env with no database and
+      # matches no test here. The repo's own `laws` job runs the real proof.
+      lean-proofs: false
       # 14 is the floor the test repo declares (`CREATE OR REPLACE TRIGGER`
       # first appears there). 16 is what the sibling extensions pin, and the
       # stock `postgres:16` image ships the `uuid-ossp` and `citext` contrib

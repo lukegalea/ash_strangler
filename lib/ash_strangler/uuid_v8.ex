@@ -76,18 +76,23 @@ defmodule AshStrangler.UuidV8 do
     if Enum.any?(parts, &is_nil/1) do
       nil
     else
-      payload =
-        widths
-        |> Enum.zip(parts)
-        |> Enum.reduce(<<>>, fn {width, part}, acc ->
-          <<acc::bitstring, offset!(part, width)::size(width)>>
-        end)
+      payload = pack_payload(widths, parts)
 
       pad = @payload_bits - bit_size(payload)
       <<a::20, b::12, c::62>> = <<payload::bitstring, 0::size(pad)>>
 
       format(<<estate::16, tag::12, a::20, 8::4, b::12, 2::2, c::62>>)
     end
+  end
+
+  # `Enum.zip/2` recurses across modules (`Stream.Reducers.zip_with/2` calls back
+  # into `Enum`), which the translator refuses. Widths and parts have the same
+  # length here — `encode/4` checked — so the fold builds the same bitstring as
+  # this right-to-left accumulation.
+  defp pack_payload([], []), do: <<>>
+
+  defp pack_payload([width | widths], [part | parts]) do
+    <<offset!(part, width)::size(width), pack_payload(widths, parts)::bitstring>>
   end
 
   @doc """
@@ -250,11 +255,17 @@ defmodule AshStrangler.UuidV8 do
   defp binary(value, bits), do: String.pad_leading(Integer.to_string(value, 2), bits, "0")
 
   defp check_header!(estate, tag, widths) do
+    # Written as comparisons rather than `estate in 0..0xFFFF`: equivalent for
+    # integers — each clause's `is_integer/1` conjunction is what makes the
+    # comparison safe — and direct enough that a proof reads it without reaching
+    # for `Range` machinery. (`Range.size/1` in the Lynx translation actually
+    # comes from `Enum.sum/1`'s generic Range clause below, not from these
+    # guards.)
     cond do
-      not (is_integer(estate) and estate in 0..0xFFFF) ->
+      not (is_integer(estate) and estate >= 0 and estate <= 0xFFFF) ->
         raise ArgumentError, "estate tag must be an integer in 0..0xFFFF, got: #{inspect(estate)}"
 
-      not (is_integer(tag) and tag in 1..0xFFF) ->
+      not (is_integer(tag) and tag >= 1 and tag <= 0xFFF) ->
         raise ArgumentError, "kind tag must be an integer in 1..0xFFF, got: #{inspect(tag)}"
 
       widths == [] or Enum.any?(widths, &(&1 not in @widths)) ->
@@ -270,11 +281,17 @@ defmodule AshStrangler.UuidV8 do
   end
 
   defp bytes(uuid) do
-    case Base.decode16(String.replace(uuid, "-", ""), case: :mixed) do
+    case Base.decode16(strip_hyphens(uuid), case: :mixed) do
       {:ok, <<_::binary-size(16)>> = bytes} -> {:ok, bytes}
       _ -> :error
     end
   end
+
+  # `String.replace/3` with a string pattern compiles a Regex source, which does
+  # not translate. This is the same left-to-right strip, byte by byte.
+  defp strip_hyphens(<<>>), do: <<>>
+  defp strip_hyphens(<<?-, rest::binary>>), do: strip_hyphens(rest)
+  defp strip_hyphens(<<char, rest::binary>>), do: <<char, strip_hyphens(rest)::binary>>
 
   defp format(
          <<a::binary-size(4), b::binary-size(2), c::binary-size(2), d::binary-size(2),
