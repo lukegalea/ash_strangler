@@ -413,7 +413,8 @@ defmodule AshStrangler.Eval do
   # `to_string/1`: it reaches `String.Chars` and its every implementation, which a proof
   # about a column should never have to model.
   defp stored(columns, column),
-    do: Enum.find_value(columns, fn {name, value} -> if column_name(name) == column, do: value end)
+    do:
+      Enum.find_value(columns, fn {name, value} -> if column_name(name) == column, do: value end)
 
   defp column_name(name) when is_atom(name), do: Atom.to_string(name)
   defp column_name(name) when is_binary(name), do: name

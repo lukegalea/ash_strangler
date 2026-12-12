@@ -43,13 +43,14 @@ defmodule AshStrangler.Inversion do
 
   @typedoc """
   The union's inversion facts, resolved once: the tenant column, its part columns, the owned
-  branch, and every live branch with the tenant key it declares.
+  branch, and every live branch with the tenant key it declares (nil when a branch declares
+  none; such a branch contributes no arm).
   """
   @type plan :: %{
           required(:tenant) => String.t(),
           required(:columns) => [String.t()],
           required(:owned) => atom(),
-          required(:branches) => [{atom(), TenantKey.t()}]
+          required(:branches) => [{atom(), TenantKey.t() | nil}]
         }
 
   @doc """
@@ -66,7 +67,11 @@ defmodule AshStrangler.Inversion do
       tenant: tenant,
       columns: Info.tenant_part_columns(union),
       owned: Info.owned(union).name,
-      branches: for(branch <- Info.live_branches(union), do: {branch.name, Info.tenant_key(branch, tenant)})
+      branches:
+        for(
+          branch <- Info.live_branches(union),
+          do: {branch.name, Info.tenant_key(branch, tenant)}
+        )
     }
   end
 
