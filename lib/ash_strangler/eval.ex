@@ -409,8 +409,15 @@ defmodule AshStrangler.Eval do
   defp decimal(value) when is_integer(value), do: Decimal.new(value)
   defp decimal(value) when is_float(value), do: Decimal.from_float(value)
 
+  # Attribute names are atoms or strings, and `column` is the legacy string. Convert without
+  # `to_string/1`: it reaches `String.Chars` and its every implementation, which a proof
+  # about a column should never have to model.
   defp stored(columns, column),
-    do: Enum.find_value(columns, fn {name, value} -> if to_string(name) == column, do: value end)
+    do:
+      Enum.find_value(columns, fn {name, value} -> if column_name(name) == column, do: value end)
+
+  defp column_name(name) when is_atom(name), do: Atom.to_string(name)
+  defp column_name(name) when is_binary(name), do: name
 
   defp distinct?(left, right),
     do: if(is_nil(left) and is_nil(right), do: false, else: left != right)

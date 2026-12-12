@@ -41,22 +41,64 @@ defmodule AshStrangler.Inversion do
   @typedoc "One arm: the branch it belongs to, and the integers to compare, or `:original` for the owned branch."
   @type arm :: {branch :: atom(), [integer()] | :original}
 
+  @typedoc """
+  The union's inversion facts, resolved once: the tenant attribute, its part columns, the owned
+  branch, and every live branch with the tenant key it declares (nil when a branch declares
+  none; such a branch contributes no arm).
+  """
+  @type plan :: %{
+          required(:tenant) => atom(),
+          required(:columns) => [String.t()],
+          required(:owned) => atom(),
+          required(:branches) => [{atom(), TenantKey.t() | nil}]
+        }
+
+  @doc """
+  The union's inversion facts, read from its DSL once.
+
+  `arms/2` takes this, so the arm arithmetic is a pure function of data a caller has already
+  resolved — the part a law can state, and the part that does not touch Spark.
+  """
+  @spec plan(module()) :: plan()
+  def plan(union) when is_atom(union) do
+    tenant = Info.tenant(union) || raise ArgumentError, "#{inspect(union)} declares no `tenant`"
+
+    %{
+      tenant: tenant,
+      columns: Info.tenant_part_columns(union),
+      owned: Info.owned(union).name,
+      branches:
+        for(
+          branch <- Info.live_branches(union),
+          do: {branch.name, Info.tenant_key(branch, tenant)}
+        )
+    }
+  end
+
   @doc """
   The arms of the inverted predicate `tenant = tenant_id`, one per branch that can hold the tenant.
 
-  The owned branch is always present, with `:original`.
+  The owned branch is always present, with `:original`. Takes the union, or the plan `plan/1`
+  resolved for it.
   """
-  @spec arms(module(), String.t()) :: [arm()]
-  def arms(union, tenant_id) when is_binary(tenant_id) do
-    tenant = Info.tenant(union) || raise ArgumentError, "#{inspect(union)} declares no `tenant`"
+  @spec arms(module() | plan(), String.t()) :: [arm()]
+  def arms(%{owned: _} = plan, tenant_id), do: arms_of(plan, tenant_id)
+  def arms(union, tenant_id) when is_atom(union), do: arms_of(plan(union), tenant_id)
 
+  @doc """
+  The arms of `plan`, without reading the union: the pure half of `arms/2`.
+
+  Every branch that decodes `tenant_id`, in the union's order, then the owned branch with
+  `:original`. A branch whose kind does not decode contributes nothing.
+  """
+  @spec arms_of(plan(), String.t()) :: [arm()]
+  def arms_of(%{owned: owned, branches: branches}, tenant_id) when is_binary(tenant_id) do
     legacy =
-      for branch <- Info.live_branches(union),
-          %TenantKey{kind: {registry, kind}} <- [Info.tenant_key(branch, tenant)],
+      for {name, %TenantKey{kind: {registry, kind}}} <- branches,
           {:ok, parts} <- [KeyKinds.decode(registry, kind, tenant_id)],
-          do: {branch.name, parts}
+          do: {name, parts}
 
-    legacy ++ [{Info.owned(union).name, :original}]
+    legacy ++ [{owned, :original}]
   end
 
   @doc """
