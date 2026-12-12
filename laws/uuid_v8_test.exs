@@ -55,13 +55,60 @@ defmodule AshStrangler.Laws.UuidV8Test do
           simp only [«unpack_offset_32:ensures/1», Lynx.apply_eq, Except.bind, ↓Lynx.Except.bindReturned, pure_bind, reduceCtorEq, ↓reduceIte, Erlang.erlang.«+/2_integers»]
           rw [show Lynx.Term.integer 32 = Lynx.Term.integer ((32 : Nat)) from rfl]
           simp only [Lynx.Term.Bitstring.integerSegment_bits]
-          simp only [Except.bind, ↓Lynx.Except.bindReturned, Lynx.Except.pure_eq_ok, pure_bind, reduceCtorEq, ↓reduceIte, Erlang.program.«Elixir.AshStrangler.UuidV8:-unpack/2-fun-0-/2».pure, Elixir.Enum.«map_reduce/3», Elixir.Enum.«-map_reduce/3-fun-0-/3», Elixir.Enum.«-map_reduce/3-anonymous-2-/3», Elixir.Enum.«-map_reduce/3-anonymous-3-/4», Elixir.Enum.«-map_reduce/3-anonymous-4-/3», Elixir.Enum.«-map_reduce/3-lists^foldl/2-/3», Elixir.Enum.«-map_reduce/3-lists^mapfoldl/2-/3», AshStrangler.UuidV8.«-unpack/2-fun-0-/2», AshStrangler.UuidV8.«unpack/2», Lynx.Term.Bitstring.integerBits_length, List.take_length, List.length_map, List.length_range, Lynx.Term.Bitstring.decodeInteger_integerBits (w := 32), Erlang.erlang.«bsl/2», Erlang.erlang.«is_list/1».eq_2, Lynx.Term.Bitstring.extract_some, Lynx.Term.Bitstring.matchTail_bits, Erlang.erlang.«-/2_integers», Int.reduceAdd, Int.reduceSub, Int.reduceMul, Nat.reduceSub, Nat.reduceAdd, ↓decide]
+          simp only [Except.bind, ↓Lynx.Except.bindReturned, Lynx.Except.pure_eq_ok, pure_bind, reduceCtorEq, ↓reduceIte, Erlang.program.«Elixir.AshStrangler.UuidV8:-unpack/2-fun-0-/2».pure, Elixir.Enum.«map_reduce/3», Elixir.Enum.«-map_reduce/3-fun-0-/3», Elixir.Enum.«-map_reduce/3-anonymous-2-/3», Elixir.Enum.«-map_reduce/3-anonymous-3-/4», Elixir.Enum.«-map_reduce/3-anonymous-4-/3», Elixir.Enum.«-map_reduce/3-lists^foldl/2-/3», Elixir.Enum.«-map_reduce/3-lists^mapfoldl/2-/3», AshStrangler.UuidV8.«-unpack/2-fun-0-/2», AshStrangler.UuidV8.«unpack/2», Lynx.Term.Bitstring.integerBits_length, List.take_length, List.length_map, List.length_range, Lynx.Term.Bitstring.decodeInteger_integerBits (w := 32), Erlang.erlang.«bsl/2», Erlang.erlang.«is_list/1».eq_2, Lynx.Term.Bitstring.extract_some, Lynx.Term.Bitstring.matchTail_bits, Lynx.Term.Bitstring.matchEnd_bits, Lynx.Except.tryWith_ok, Lynx.Except.tryWith_error, Erlang.erlang.«is_function/2», Erlang.erlang.«bit_size/1», Erlang.erlang.«-/2_integers», Int.reduceAdd, Int.reduceSub, Int.reduceMul, Nat.reduceSub, Nat.reduceAdd, ↓decide]
           rw [Lynx.Term.Bitstring.matchInteger_take (bits := Lynx.Term.Bitstring.integerBits (n + 2147483648) 32 false) (width := 32) (by simp)]
+          have hdrop : List.drop 32 (Lynx.Term.Bitstring.integerBits (n + 2147483648) 32 false) = [] := by simp [Lynx.Term.Bitstring.integerBits_length]
+          rw [hdrop]
+          first | simp only [Lynx.Term.Bitstring.extract_some] | skip
+          have htail : Lynx.Term.Bitstring.matchTail (Lynx.Term.Bitstring.ofBits []) (Lynx.Term.atom "all") 1 = true := by decide
+          rw [htail]
+          have hb31 : ((32 : Nat) : Int) - 1 = 31 := by decide
+          rw [hb31]
+          have h31i : (31 : Int) = Int.ofNat 31 := rfl
+          rw [h31i]
+          first | dsimp only | skip
           first | simp | skip
-          first | simp only [Lynx.Term.Bitstring.decodeInteger_integerBits (w := 32)] | skip
-          first | simp only [Except.bind, ↓Lynx.Except.bindReturned, Lynx.Except.pure_eq_ok, pure_bind, reduceCtorEq, ↓reduceIte, Erlang.program.«Elixir.AshStrangler.UuidV8:-unpack/2-fun-0-/2».pure, Elixir.Enum.«map_reduce/3», Elixir.Enum.«-map_reduce/3-fun-0-/3», Elixir.Enum.«-map_reduce/3-anonymous-2-/3», Elixir.Enum.«-map_reduce/3-anonymous-3-/4», Elixir.Enum.«-map_reduce/3-anonymous-4-/3», Elixir.Enum.«-map_reduce/3-lists^foldl/2-/3», Elixir.Enum.«-map_reduce/3-lists^mapfoldl/2-/3», AshStrangler.UuidV8.«-unpack/2-fun-0-/2», AshStrangler.UuidV8.«unpack/2», Lynx.Term.Bitstring.integerBits_length, List.take_length, List.length_map, List.length_range, Lynx.Term.Bitstring.decodeInteger_integerBits (w := 32), Erlang.erlang.«bsl/2», Erlang.erlang.«is_list/1».eq_2, Lynx.Term.Bitstring.extract_some, Lynx.Term.Bitstring.matchTail_bits, Erlang.erlang.«-/2_integers», Int.reduceAdd, Int.reduceSub, Int.reduceMul, Nat.reduceSub, Nat.reduceAdd, ↓decide] | skip
-          first | simp only [Lynx.Term.equal_iff, Lynx.Term.equal_eq_decide, ↓decide, reduceCtorEq, Bool.and_eq_true, decide_eq_true_eq] | skip
-          omega
+          first | simp only [Erlang.erlang.«-/2_integers»] | skip
+          have hval : (↑(Lynx.Term.Bitstring.decodeInteger (List.take 32 (Lynx.Term.Bitstring.integerBits (n + 2147483648) 32 false)) false) : Int) = (n + 2147483648) % 4294967296 := by
+            rw [List.take_of_length_le (by simp [Lynx.Term.Bitstring.integerBits_length])]
+            have hnn : 0 ≤ n + 2147483648 := by omega
+            rw [show (n + 2147483648) = ↑((n + 2147483648).toNat) from (Int.toNat_of_nonneg hnn).symm]
+            rw [Lynx.Term.Bitstring.decodeInteger_integerBits]
+            simp
+          rw [hval]
+          first | simp only [Erlang.erlang.«-/2_integers»] | skip
+          have hX : (n + 2147483648) % 4294967296 - ((1 : Int) <<< (31 : Nat)) = n := by rw [show ((1 : Int) <<< (31 : Nat)) = 2147483648 from by decide]; omega
+          rw [hX]
+          first | dsimp only [Lynx.Term.Bitstring.ofBits] | skip
+          first | simp | skip
+          have hpadF : Lynx.Term.Bitstring.bitSize (Lynx.Term.Bitstring.pack []) = fun _ => 0 := by
+            have hsz : ({ data := #[] } : ByteArray).size = 0 := by decide
+            funext last
+            simp [Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack, hsz]
+          rw [hpadF]
+          first | dsimp only | skip
+          first | simp only [Lynx.Term.Bitstring.matchInteger] | skip
+          first | dsimp only | skip
+          have hbitsF : Lynx.Term.Bitstring.toBits (Lynx.Term.Bitstring.pack []) = fun _ => [] := by
+            have hsz : ({ data := #[] } : ByteArray).size = 0 := by decide
+            funext last
+            simp [Lynx.Term.Bitstring.toBits, Lynx.Term.Bitstring.bitSize, Lynx.Term.Bitstring.pack, hsz]
+          rw [hbitsF]
+          first | dsimp only | skip
+          first | simp only [List.length_nil, Nat.zero_mod, Nat.reduceSub, Nat.reduceMul, List.take_zero, List.drop_zero, Lynx.Term.Bitstring.decodeInteger, List.foldl_nil] | skip
+          first | simp only [Lynx.Term.Bitstring.extract_some] | skip
+          first | dsimp only | skip
+          first | simp only [Lynx.Term.Bitstring.matchEnd, ↓reduceIte, ↓decide, decide_eq_true_eq, List.length_nil, Nat.zero_mod] | skip
+          first | simp | skip
+          first | dsimp only | skip
+          first | simp only [Erlang.erlang.«==/2», Lynx.Term.equal_eq_decide, Lynx.Term.equal_iff, Lynx.Term.compare_self, ↓reduceIte, ↓decide, decide_eq_true_eq] | skip
+          first | dsimp only [Lynx.Term.Bitstring.ofBits] | skip
+          first | dsimp only | skip
+          first | rw [hpadF] | skip
+          first | dsimp only | skip
+          first | simp only [↓decide, decide_eq_true_eq, Bool.true_eq] | skip
+          first | dsimp only | skip
+          first | simp [Erlang.erlang.«==/2», Lynx.Term.equal_eq_decide, Lynx.Term.equal_iff, Lynx.Term.compare_self, ↓reduceIte, ↓decide, decide_eq_true_eq] | skip
         | _ => simp [«unpack_offset_32:requires/1», Erlang.erlang.«is_integer/1», Lynx.Except.andAlso, Lynx.Except.pure_eq_ok, reduceCtorEq, ↓reduceIte, ↓decide] at requires
         ⟩
       """
