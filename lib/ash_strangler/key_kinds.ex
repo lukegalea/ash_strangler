@@ -92,6 +92,20 @@ defmodule AshStrangler.KeyKinds do
               inspect(Enum.map(kinds(registry), & &1.name))
   end
 
+  @doc """
+  The facts a packed key needs to decode, `{estate, tag, widths}`, as data.
+
+  `decode/3` resolves these from the registry and decodes in one call; a caller that
+  decodes through one kind repeatedly resolves them once. See
+  `AshStrangler.Inversion.plan/1`.
+  """
+  @spec facts(registry(), atom()) ::
+          {non_neg_integer(), pos_integer(), [AshStrangler.UuidV8.width()]}
+  def facts(registry, name) do
+    kind = kind!(registry, name)
+    {estate(registry), kind.tag, KeyKind.widths(kind)}
+  end
+
   @doc "True when `module` is a compiled key-kind registry."
   @spec registry?(term()) :: boolean()
   def registry?(module) when is_atom(module) do
