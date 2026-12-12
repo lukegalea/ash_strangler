@@ -37,20 +37,28 @@ defmodule AshStrangler.Inversion do
   alias AshStrangler.KeyKinds
   alias AshStrangler.Sql.Printer
   alias AshStrangler.Union.{Info, TenantKey}
+  alias AshStrangler.UuidV8
 
   @typedoc "One arm: the branch it belongs to, and the integers to compare, or `:original` for the owned branch."
   @type arm :: {branch :: atom(), [integer()] | :original}
 
   @typedoc """
+  The facts one branch's tenant key needs to decode a tenant id, as data:
+  `{estate, tag, widths}`. `nil` when the branch declares no tenant key.
+  """
+  @type decode_facts ::
+          {estate :: non_neg_integer(), tag :: pos_integer(), widths :: [pos_integer()]}
+
+  @typedoc """
   The union's inversion facts, resolved once: the tenant attribute, its part columns, the owned
-  branch, and every live branch with the tenant key it declares (nil when a branch declares
-  none; such a branch contributes no arm).
+  branch, and every live branch with the decode facts its tenant key needs (nil when a branch
+  declares none; such a branch contributes no arm).
   """
   @type plan :: %{
           required(:tenant) => atom(),
           required(:columns) => [String.t()],
           required(:owned) => atom(),
-          required(:branches) => [{atom(), TenantKey.t() | nil}]
+          required(:branches) => [{atom(), decode_facts() | nil}]
         }
 
   @doc """
@@ -70,7 +78,7 @@ defmodule AshStrangler.Inversion do
       branches:
         for(
           branch <- Info.live_branches(union),
-          do: {branch.name, Info.tenant_key(branch, tenant)}
+          do: {branch.name, branch_facts(Info.tenant_key(branch, tenant))}
         )
     }
   end
@@ -82,24 +90,45 @@ defmodule AshStrangler.Inversion do
   resolved for it.
   """
   @spec arms(module() | plan(), String.t()) :: [arm()]
-  def arms(%{owned: _} = plan, tenant_id), do: arms_of(plan, tenant_id)
-  def arms(union, tenant_id) when is_atom(union), do: arms_of(plan(union), tenant_id)
+  def arms(%{owned: owned, branches: branches}, tenant_id),
+    do: arms_of(owned, branches, tenant_id)
+
+  def arms(union, tenant_id) when is_atom(union) do
+    %{owned: owned, branches: branches} = plan(union)
+    arms_of(owned, branches, tenant_id)
+  end
 
   @doc """
-  The arms of `plan`, without reading the union: the pure half of `arms/2`.
+  The arms of a plan's fields, without reading the union: the pure half of `arms/2`.
 
   Every branch that decodes `tenant_id`, in the union's order, then the owned branch with
   `:original`. A branch whose kind does not decode contributes nothing.
-  """
-  @spec arms_of(plan(), String.t()) :: [arm()]
-  def arms_of(%{owned: owned, branches: branches}, tenant_id) when is_binary(tenant_id) do
-    legacy =
-      for {name, %TenantKey{kind: {registry, kind}}} <- branches,
-          {:ok, parts} <- [KeyKinds.decode(registry, kind, tenant_id)],
-          do: {name, parts}
 
-    legacy ++ [{owned, :original}]
+  Recursive over the branch list on purpose. A comprehension reduces through `Enum` with a
+  term-level function value, which a proof would have to model through the dispatcher's
+  fuel; the recursion is the function's own induction principle and nothing else.
+  """
+  @spec arms_of(atom(), [{atom(), decode_facts() | nil}], String.t()) :: [arm()]
+  def arms_of(owned, branches, tenant_id) when is_binary(tenant_id),
+    do: arms_of_rest(branches, tenant_id) ++ [{owned, :original}]
+
+  defp arms_of_rest([], _tenant_id), do: []
+
+  defp arms_of_rest([{_name, nil} | rest], tenant_id), do: arms_of_rest(rest, tenant_id)
+
+  defp arms_of_rest([{name, {estate, tag, widths}} | rest], tenant_id) do
+    case UuidV8.decode(estate, tag, widths, tenant_id) do
+      {:ok, parts} -> [{name, parts} | arms_of_rest(rest, tenant_id)]
+      :error -> arms_of_rest(rest, tenant_id)
+    end
   end
+
+  # The DSL read lives here, in `plan/1`, and nowhere on the arm path: a branch's key
+  # becomes the three integers `UuidV8.decode/4` needs.
+  defp branch_facts(%TenantKey{kind: {registry, kind}}) when not is_nil(registry),
+    do: KeyKinds.facts(registry, kind)
+
+  defp branch_facts(_key), do: nil
 
   @doc """
   The inverted predicate as a SQL condition over the union's view. Equivalent to
