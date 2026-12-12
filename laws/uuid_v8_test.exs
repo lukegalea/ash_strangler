@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Luke Galea
+#
+# SPDX-License-Identifier: MIT
+
 defmodule AshStrangler.Laws.UuidV8Test do
   @moduledoc """
   What is proven: the unpacker inverts offset-binary packing for every signed 32-bit
