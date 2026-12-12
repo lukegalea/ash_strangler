@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Luke Galea
+#
+# SPDX-License-Identifier: MIT
+
 defmodule AshStrangler.Laws.InversionArmsTest do
   @moduledoc """
   What is proven: `AshStrangler.Inversion.arms_of/3` always ends with the owned branch's arm,
