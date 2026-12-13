@@ -102,9 +102,25 @@ defmodule AshStrangler.UuidV8 do
   @spec decode(non_neg_integer(), non_neg_integer(), [width()], String.t()) ::
           {:ok, [integer()]} | :error
   def decode(estate, tag, widths, uuid) when is_binary(uuid) do
+    case bytes(uuid) do
+      {:ok, binary} ->
+        decode_bits(estate, tag, widths, binary)
+
+      :error ->
+        check_header!(estate, tag, widths)
+        :error
+    end
+  end
+
+  # `decode/4` after the hex step: the 128 bits themselves, so a proof can quantify over
+  # the packed integer without a string in the way.
+  @doc false
+  @spec decode_bits(non_neg_integer(), non_neg_integer(), [width()], <<_::128>>) ::
+          {:ok, [integer()]} | :error
+  def decode_bits(estate, tag, widths, binary) when is_binary(binary) do
     check_header!(estate, tag, widths)
 
-    case split(uuid) do
+    case split_bits(binary) do
       {:ok, {^estate, ^tag, payload}} -> unpack(payload, widths)
       _ -> :error
     end
@@ -117,7 +133,14 @@ defmodule AshStrangler.UuidV8 do
   @spec split(String.t()) :: {:ok, {non_neg_integer(), non_neg_integer(), bitstring()}} | :error
   def split(uuid) when is_binary(uuid) do
     case bytes(uuid) do
-      {:ok, <<estate::16, tag::12, a::20, 8::4, b::12, 2::2, c::62>>} ->
+      {:ok, binary} -> split_bits(binary)
+      :error -> :error
+    end
+  end
+
+  defp split_bits(binary) do
+    case binary do
+      <<estate::16, tag::12, a::20, 8::4, b::12, 2::2, c::62>> ->
         {:ok, {estate, tag, <<a::20, b::12, c::62>>}}
 
       _ ->
