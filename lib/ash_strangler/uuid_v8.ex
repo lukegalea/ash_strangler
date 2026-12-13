@@ -281,11 +281,35 @@ defmodule AshStrangler.UuidV8 do
   end
 
   defp bytes(uuid) do
-    case Base.decode16(strip_hyphens(uuid), case: :mixed) do
+    case decode_hex(strip_hyphens(uuid)) do
       {:ok, <<_::binary-size(16)>> = bytes} -> {:ok, bytes}
       _ -> :error
     end
   end
+
+  # `Base.decode16/2` is `decode16!/2` wrapped in a `rescue`, and modelling a rescue
+  # needs the exception struct (`ArgumentError`) and the `Kernel.struct!` it is built
+  # through, which cycle with `Inspect` and do not translate. This is the same 32 hex
+  # digits, byte by byte, mixed case as `Base.decode16/2` with `case: :mixed` accepts,
+  # and `:error` for anything else.
+  defp decode_hex(<<>>), do: {:ok, <<>>}
+
+  defp decode_hex(<<high, low, rest::binary>>) do
+    with {:ok, high} <- hex_digit(high),
+         {:ok, low} <- hex_digit(low),
+         {:ok, more} <- decode_hex(rest) do
+      {:ok, <<high * 16 + low, more::binary>>}
+    else
+      _ -> :error
+    end
+  end
+
+  defp decode_hex(_odd_length), do: :error
+
+  defp hex_digit(char) when char in ?0..?9, do: {:ok, char - ?0}
+  defp hex_digit(char) when char in ?a..?f, do: {:ok, char - ?a + 10}
+  defp hex_digit(char) when char in ?A..?F, do: {:ok, char - ?A + 10}
+  defp hex_digit(_char), do: :error
 
   # `String.replace/3` with a string pattern compiles a Regex source, which does
   # not translate. This is the same left-to-right strip, byte by byte.

@@ -99,6 +99,14 @@ defmodule AshStrangler.UuidV8Test do
       assert UuidV8.encode(@estate, 1, [16, 32], [1, nil]) == nil
     end
 
+    test "accepts mixed case and rejects what is not 32 hex digits" do
+      uuid = "00000018-0000-8007-8000-000000000000"
+
+      assert UuidV8.decode(0, 1, [32], String.upcase(uuid)) == {:ok, [7]}
+      assert UuidV8.decode(0, 1, [32], "0000001") == :error
+      assert UuidV8.decode(0, 1, [32], String.replace(uuid, "8", "g")) == :error
+    end
+
     test "never decodes a uuid of another estate, kind, version or pad" do
       uuid = UuidV8.encode(@estate, 7, [32], [99])
 
