@@ -268,54 +268,55 @@ defmodule AshStrangler.UuidV8 do
       not (is_integer(tag) and tag >= 1 and tag <= 0xFFF) ->
         raise ArgumentError, "kind tag must be an integer in 1..0xFFF, got: #{inspect(tag)}"
 
-      widths == [] or Enum.any?(widths, &(&1 not in @widths)) ->
+      widths == [] or not valid_widths?(widths) ->
         raise ArgumentError, "part widths must be a non-empty list of 16, 32 or 64"
 
-      Enum.sum(widths) > @payload_bits ->
+      sum_widths(widths) > @payload_bits ->
         raise ArgumentError,
-              "part widths #{inspect(widths, charlists: :as_lists)} sum to #{Enum.sum(widths)} bits; a v8 payload holds #{@payload_bits}"
+              "part widths #{inspect(widths, charlists: :as_lists)} sum to #{sum_widths(widths)} bits; a v8 payload holds #{@payload_bits}"
 
       true ->
         :ok
     end
   end
 
-  defp bytes(uuid) do
-    case decode_hex(strip_hyphens(uuid)) do
-      {:ok, <<_::binary-size(16)>> = bytes} -> {:ok, bytes}
-      _ -> :error
-    end
+  defp bytes(uuid) when is_binary(uuid) do
+    hex_bytes(:binary.bin_to_list(uuid), 0, [])
   end
 
-  # `Base.decode16/2` is `decode16!/2` wrapped in a `rescue`, and modelling a rescue
-  # needs the exception struct (`ArgumentError`) and the `Kernel.struct!` it is built
-  # through, which cycle with `Inspect` and do not translate. This is the same 32 hex
-  # digits, byte by byte, mixed case as `Base.decode16/2` with `case: :mixed` accepts,
-  # and `:error` for anything else.
-  defp decode_hex(<<>>), do: {:ok, <<>>}
+  # Decoding from a byte list, not from the binary: a binary-tail recursion is well
+  # founded, which a proof never unfolds definitionally, while a list recursion is
+  # structural. `Base.decode16/2` would also drag a `rescue` in, which needs the
+  # exception struct; the digits are decoded directly instead.
+  defp hex_bytes([], 16, acc), do: {:ok, :erlang.iolist_to_binary(:lists.reverse(acc))}
+  defp hex_bytes([], _count, _acc), do: :error
+  defp hex_bytes([?- | rest], count, acc), do: hex_bytes(rest, count, acc)
 
-  defp decode_hex(<<high, low, rest::binary>>) do
-    with {:ok, high} <- hex_digit(high),
-         {:ok, low} <- hex_digit(low),
-         {:ok, more} <- decode_hex(rest) do
-      {:ok, <<high * 16 + low, more::binary>>}
+  defp hex_bytes([high, low | rest], count, acc) do
+    with {:ok, high} <- hex_digit(high), {:ok, low} <- hex_digit(low) do
+      hex_bytes(rest, count + 1, [<<high * 16 + low>> | acc])
     else
       _ -> :error
     end
   end
 
-  defp decode_hex(_odd_length), do: :error
+  defp hex_bytes(_odd, _count, _acc), do: :error
+
+  # A list walk rather than `Enum.any?/2` and `Enum.sum/1`: both dispatch the enumerable,
+  # and `Enum.sum/1`'s generic clause carries a `Range` fast path, so a proof cannot
+  # reduce them without modelling `Range` (the comment above says the same of the guards).
+  # Same answers for a list of widths.
+  defp valid_widths?([]), do: true
+  defp valid_widths?([width | rest]) when width in @widths, do: valid_widths?(rest)
+  defp valid_widths?(_widths), do: false
+
+  defp sum_widths([]), do: 0
+  defp sum_widths([width | rest]), do: width + sum_widths(rest)
 
   defp hex_digit(char) when char in ?0..?9, do: {:ok, char - ?0}
   defp hex_digit(char) when char in ?a..?f, do: {:ok, char - ?a + 10}
   defp hex_digit(char) when char in ?A..?F, do: {:ok, char - ?A + 10}
   defp hex_digit(_char), do: :error
-
-  # `String.replace/3` with a string pattern compiles a Regex source, which does
-  # not translate. This is the same left-to-right strip, byte by byte.
-  defp strip_hyphens(<<>>), do: <<>>
-  defp strip_hyphens(<<?-, rest::binary>>), do: strip_hyphens(rest)
-  defp strip_hyphens(<<char, rest::binary>>), do: <<char, strip_hyphens(rest)::binary>>
 
   defp format(
          <<a::binary-size(4), b::binary-size(2), c::binary-size(2), d::binary-size(2),
