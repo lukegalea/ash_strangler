@@ -281,20 +281,23 @@ defmodule AshStrangler.UuidV8 do
   end
 
   defp bytes(uuid) when is_binary(uuid) do
-    hex_bytes(:binary.bin_to_list(uuid), 0, [])
+    hex_bytes(:binary.bin_to_list(uuid), 0, 0)
   end
 
   # Decoding from a byte list, not from the binary: a binary-tail recursion is well
   # founded, which a proof never unfolds definitionally, while a list recursion is
   # structural. `Base.decode16/2` would also drag a `rescue` in, which needs the
   # exception struct; the digits are decoded directly instead.
-  defp hex_bytes([], 16, acc), do: {:ok, :erlang.iolist_to_binary(:lists.reverse(acc))}
+  # One integer accumulator, then one 128-bit construction: the packer's own shape, and
+  # the one the unpack law already proves. A per-byte binary accumulator instead drags
+  # `:erlang.iolist_to_binary/1` and the `iodataBytes`/`pack` kit into every proof.
+  defp hex_bytes([], 16, acc), do: {:ok, <<acc::size(16 * 8)>>}
   defp hex_bytes([], _count, _acc), do: :error
   defp hex_bytes([?- | rest], count, acc), do: hex_bytes(rest, count, acc)
 
   defp hex_bytes([high, low | rest], count, acc) do
     with {:ok, high} <- hex_digit(high), {:ok, low} <- hex_digit(low) do
-      hex_bytes(rest, count + 1, [<<high * 16 + low>> | acc])
+      hex_bytes(rest, count + 1, acc * 256 + (high * 16 + low))
     else
       _ -> :error
     end
