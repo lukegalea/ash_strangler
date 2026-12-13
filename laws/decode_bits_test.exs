@@ -15,8 +15,8 @@ defmodule AshStrangler.Laws.DecodeBitsTest do
   The proof leans on lemmas in `postlude_decode_bits/DecodeBits.lean`: they state, for a
   general 128-bit integer, what `split_bits/1` extracts, so the law's own proof stays short.
 
-  Not proven, and therefore not claimed: the hex text layer (`decode/4` of a string), other
-  widths, several parts, nil parts, a quantified estate or tag, and order preservation.
+  Not proven here, and therefore not claimed: the hex text layer (`round_trip_test.exs` covers it for
+  this width), other widths, several parts, nil parts, a quantified estate or tag, and order preservation.
 
   Independent checking: Lean's kernel, lean4lean, nanoda and Lean's paranoid checker accept
   this group. `con-leche` and `con-ron` report `fuel exhausted` on
