@@ -348,6 +348,8 @@ defmodule AshStrangler.UuidV8 do
          <<a::binary-size(4), b::binary-size(2), c::binary-size(2), d::binary-size(2),
            e::binary-size(6)>>
        ) do
-    Enum.map_join([a, b, c, d, e], "-", &Base.encode16(&1, case: :lower))
+    hex(a) <> "-" <> hex(b) <> "-" <> hex(c) <> "-" <> hex(d) <> "-" <> hex(e)
   end
+
+  defp hex(bytes), do: Base.encode16(bytes, case: :lower)
 end
