@@ -94,6 +94,13 @@ jobs:
   laws:
     name: laws (non-blocking)
     continue-on-error: true
+    # Not on pull requests until a hosted run is known to finish: it can hold a runner for
+    # the whole limit. Runs on pushes to main, tags and by hand; a newer run replaces an
+    # older one for the same ref.
+    if: github.event_name != 'pull_request'
+    concurrency:
+      group: laws-${{ github.ref }}
+      cancel-in-progress: true
     # A stalled Lean runner must fail the job, not hold the runner for GitHub's
     # six-hour cap and cancel the whole run with it.
     timeout-minutes: 150
