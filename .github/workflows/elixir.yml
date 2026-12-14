@@ -96,7 +96,7 @@ jobs:
     continue-on-error: true
     # A stalled Lean runner must fail the job, not hold the runner for GitHub's
     # six-hour cap and cancel the whole run with it.
-    timeout-minutes: 45
+    timeout-minutes: 150
     runs-on: ubuntu-latest
     env:
       MIX_ENV: laws
@@ -126,7 +126,18 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: mix deps.get
       - run: mix deps.compile
-      - run: LYNX_EXPORT=tmp/export mix test laws --only laws
+      # One file at a time, so the log shows which proof is running and how long each takes:
+      # a shared runner is several times slower than a workstation and a single run of
+      # the whole directory prints nothing until it ends.
+      - name: Laws
+        run: |
+          for f in laws/*_test.exs; do
+            echo "::group::$f"
+            date -u +%T
+            LYNX_EXPORT=tmp/export mix test "$f" --only laws
+            date -u +%T
+            echo "::endgroup::"
+          done
       # Lean's kernel checks every proof as Lynx verifies it, and Lynx refuses `sorry`
       # and untrusted axioms. This checks the same declarations again with Lean's
       # independent checkers. The sandbox needs bubblewrap, which the runner lacks;
