@@ -20,9 +20,9 @@ defmodule AshStrangler.Laws.RoundTripTest do
   that returns the integer they came from, and `encode/4` building the same 128-bit integer
   the decoder starts from.
 
-  Not proven, and therefore not claimed: other widths, several parts, nil parts, a quantified
-  estate or tag, upper-case hex on input, and order preservation (that sorting the UUIDs sorts
-  the keys).
+  Other widths and several parts are in `round_trip_widths_test.exs`. Not proven, and therefore
+  not claimed: nil parts, a quantified estate or tag, upper-case hex on input, and order
+  preservation (that sorting the UUIDs sorts the keys).
 
   What is only measured: the SQL printer, and the string round trip over generated inputs of
   every width, in `uuid_v8_test.exs`, against a real Postgres.
