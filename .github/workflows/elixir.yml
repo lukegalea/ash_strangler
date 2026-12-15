@@ -14,6 +14,7 @@ on:
   workflow_dispatch:
 jobs:
   ash-ci:
+    if: github.event_name != 'workflow_dispatch'
     uses: ash-project/ash/.github/workflows/ash-ci.yml@main
     # The union of what the reusable workflow's own jobs ask for:
     # `contents: write` (dependency submission, igniter upgrade commits, hex
@@ -75,6 +76,7 @@ jobs:
   # hit fails, and so does a baseline entry that no longer fires.
   iron-laws:
     name: Iron laws judge
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     env:
       MIX_ENV: dev
