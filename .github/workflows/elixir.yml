@@ -11,8 +11,10 @@ on:
   pull_request:
     branches: [main]
   workflow_call:
+  workflow_dispatch:
 jobs:
   ash-ci:
+    if: github.event_name != 'workflow_dispatch'
     uses: ash-project/ash/.github/workflows/ash-ci.yml@main
     # The union of what the reusable workflow's own jobs ask for:
     # `contents: write` (dependency submission, igniter upgrade commits, hex
@@ -74,6 +76,7 @@ jobs:
   # hit fails, and so does a baseline entry that no longer fires.
   iron-laws:
     name: Iron laws judge
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     env:
       MIX_ENV: dev
@@ -95,8 +98,8 @@ jobs:
     name: laws (non-blocking)
     continue-on-error: true
     # Not on pull requests until a hosted run is known to finish: it can hold a runner for
-    # the whole limit. Runs on pushes to main and tags; a newer run replaces an
-    # older one for the same ref.
+    # the whole limit. Runs on pushes, tags and manual dispatch; newer same-ref runs cancel
+    # older ones.
     if: github.event_name != 'pull_request'
     concurrency:
       group: laws-${{ github.ref }}
@@ -107,10 +110,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       MIX_ENV: laws
-      # Lynx runs the Lean verifier in a pool sized by this; a smaller pool keeps the
-      # peak resident set inside a shared runner's memory.
-      LEAN_NUM_THREADS: "2"
-      LYNX_JOBS: "2"
+      # Single workers while diagnosing the hosted stall. LYNX_DEBUG emits module timings
+      # when each group completes.
+      LEAN_NUM_THREADS: "1"
+      LYNX_JOBS: "1"
+      LYNX_DEBUG: lean
     # The laws need no database: `test/test_helper.exs` skips the repo under `:laws`.
     steps:
       - uses: actions/checkout@v4
@@ -133,18 +137,25 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: mix deps.get
       - run: mix deps.compile
-      # One file at a time, so the log shows which proof is running and how long each takes:
-      # a shared runner is several times slower than a workstation and a single run of
-      # the whole directory prints nothing until it ends.
+      # A hosted job spent its 150-minute limit in the first file with no output. Run each
+      # file under a bound, with trace and module timings, then continue to collect data.
       - name: Laws
         run: |
+          failed=0
           for f in laws/*_test.exs; do
             echo "::group::$f"
             date -u +%T
-            LYNX_EXPORT=tmp/export mix test "$f" --only laws
+            if timeout --signal=TERM --kill-after=30s 15m env LYNX_EXPORT=tmp/export mix test --trace "$f" --only laws; then
+              echo "::notice::passed $f"
+            else
+              status=$?
+              echo "::error title=law test failed::$f exit=$status"
+              failed=1
+            fi
             date -u +%T
             echo "::endgroup::"
           done
+          exit "$failed"
       # Lean's kernel checks every proof as Lynx verifies it, and Lynx refuses `sorry`
       # and untrusted axioms. This checks the same declarations again with Lean's
       # independent checkers. The sandbox needs bubblewrap, which the runner lacks;
