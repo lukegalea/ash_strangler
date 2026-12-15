@@ -184,7 +184,7 @@ defmodule Mix.Tasks.AshStrangler.Check do
   use Mix.Task
 
   alias AshStrangler.{Info, Lens, Mechanism, Obligations, Sql.Ledger, Twin}
-  alias AshStrangler.Sql.{Printer, View}
+  alias AshStrangler.Sql.View
   alias AshStrangler.Twin.Introspection
 
   @requirements ["app.config"]
@@ -596,7 +596,7 @@ defmodule Mix.Tasks.AshStrangler.Check do
         # The key expression is a hash of the legacy key, and it is NULL exactly
         # when the legacy key is -- so the column is the honest thing to count, and
         # it reads as the question somebody actually has.
-        count_null(repo, resource, label, column_sql(resource, key.from))
+        count_null(repo, resource, label, AshStrangler.Check.column_sql(resource, key.from))
 
       lens = lenses[attribute.name] ->
         null_check_lens(repo, resource, label, lens)
@@ -619,7 +619,7 @@ defmodule Mix.Tasks.AshStrangler.Check do
   end
 
   defp null_check_lens(repo, resource, label, lens) do
-    count_null(repo, resource, label, forward_sql(resource, lens))
+    count_null(repo, resource, label, AshStrangler.Check.forward_sql(resource, lens))
   end
 
   defp count_null(repo, resource, label, expression) do
@@ -638,17 +638,15 @@ defmodule Mix.Tasks.AshStrangler.Check do
   # --- identities --------------------------------------------------------
 
   defp identity_checks(repo, resource) do
-    lenses = Lens.by_attribute(resource)
-
     resource
     |> Ash.Resource.Info.identities()
-    |> Enum.map(&identity_check(repo, resource, &1, lenses))
+    |> Enum.map(&identity_check(repo, resource, &1))
     |> tally()
   end
 
-  defp identity_check(repo, resource, identity, lenses) do
+  defp identity_check(repo, resource, identity) do
     label = "identity #{identity.name} (#{Enum.join(identity.keys, ", ")})"
-    expressions = Enum.map(identity.keys, &identity_expression(resource, &1, lenses))
+    expressions = AshStrangler.Check.identity_expressions(resource, identity)
 
     if Enum.any?(expressions, &is_nil/1) do
       not_measured(label, "a key has no mapping to group by, so nothing was measured")
@@ -657,38 +655,9 @@ defmodule Mix.Tasks.AshStrangler.Check do
     end
   end
 
-  defp identity_expression(resource, key, lenses) do
-    case {Info.key(resource), lenses[key]} do
-      {%{attribute: ^key} = declared, _} -> column_sql(resource, declared.from)
-      {_, %Lens{forward: nil}} -> nil
-      {_, %Lens{} = lens} -> forward_sql(resource, lens)
-      _ -> nil
-    end
-  end
-
   defp count_duplicates(repo, resource, identity, label, expressions) do
     grouped = Enum.join(expressions, ", ")
-
-    # Ash's `nils_distinct?` decides whether two NULLs collide, and PostgreSQL's
-    # default unique index says they do not. `GROUP BY` says they do, so the NULL
-    # rows are excluded to match whichever semantics the identity declares --
-    # otherwise every legacy row with an unset column reports as a duplicate of
-    # every other, which is noise that hides the real ones.
-    where =
-      if Map.get(identity, :nils_distinct?, true) do
-        "WHERE " <> Enum.map_join(expressions, " AND ", &"(#{&1}) IS NOT NULL")
-      else
-        ""
-      end
-
-    sql = """
-    SELECT count(*) FROM (
-      SELECT 1 FROM #{View.from_clause(resource)}
-      #{where}
-      GROUP BY #{grouped}
-      HAVING count(*) > 1
-    ) duplicate_groups
-    """
+    sql = AshStrangler.Check.identity_duplicates_sql(resource, identity, expressions)
 
     case query(repo, sql) do
       {:ok, %{rows: [[0]]}} ->
@@ -812,7 +781,9 @@ defmodule Mix.Tasks.AshStrangler.Check do
       resource
       |> Lens.by_attribute()
       |> Enum.reject(fn {_attribute, lens} -> is_nil(lens.forward) end)
-      |> Enum.map(fn {attribute, lens} -> {attribute, forward_sql(resource, lens)} end)
+      |> Enum.map(fn {attribute, lens} ->
+        {attribute, AshStrangler.Check.forward_sql(resource, lens)}
+      end)
       |> Enum.sort_by(fn {attribute, _} -> attribute end)
 
     key ++ mapped
@@ -1532,16 +1503,11 @@ defmodule Mix.Tasks.AshStrangler.Check do
   # expression can drift, and when the index expression drifts from the query
   # expression the planner stops using the index with nothing reporting it. An
   # assertion built by a second path could pass against SQL the view never runs.
-  defp forward_sql(resource, %Lens{forward: forward}) do
-    Printer.to_sql(forward, ref: View.read_frame(resource))
-  end
+  # `forward_sql/2` and `column_sql/2` live in `AshStrangler.Check`, shared with
+  # the estate obligation registry for the same reason.
 
   defp key_sql(resource, key) do
     View.key_expression(resource, key, View.read_frame(resource))
-  end
-
-  defp column_sql(resource, column) do
-    View.read_frame(resource).({[], column})
   end
 
   defp repo(resource) do

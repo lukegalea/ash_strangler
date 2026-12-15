@@ -217,6 +217,24 @@ AshStrangler.Snapshot.drift(dir, MyApp.Repo.config(), AshStrangler.Estate.drift_
 The manifest carries the same patterns under `drift_allow`, so a script can
 write them to a file for `mix ash_strangler.snapshot drift --allow-file`.
 
+## Categories and the difference between two runs
+
+Every obligation row carries a `category`: `value` — a stored value the mapping
+cannot read (an undecodable code, a value that will not cast, a value outside
+its vocabulary); `identity` — two rows the new model cannot tell apart (a
+duplicate under an identity, a shared key namespace); `reconciliation` — two
+copies of one row that disagree; `other` — everything else. The report counts
+the non-pass rows per category and status under `"categories"`, with all four
+keys always present.
+
+Two runs of the same estate over different rows, or of two revisions of it,
+compare through `AshStrangler.Estate.Obligations.delta/2`. It buckets the
+difference between the reports' obligation rows as `added`, `removed`,
+`regressed`, `resolved` and `moved`. A `skipped` row counts as non-pass, so a
+run that measured nothing never reads as unchanged. Store each run's report and
+diff each new run against the previous one at the same catalog digest — the
+digest is what keys the report, so a catalog change starts a fresh comparison.
+
 ## Plug-ins
 
 The estate knows only what this package knows: the catalog, the declarations

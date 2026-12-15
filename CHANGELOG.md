@@ -37,6 +37,24 @@ Requires Elixir 1.20 or later.
 
 ### Features
 
+- **Identity obligations.** `AshStrangler.Estate.Obligations` now collects one
+  obligation per identity of a strangled resource whose keys all have mappings:
+  `identity:<resource>.<identity>`, a count of the groups of legacy rows that
+  collide under the identity's normalised expressions, because Ash plans
+  upserts against the identity. An identity with an unmapped key yields
+  nothing. The SQL helpers it needs (`AshStrangler.Check.forward_sql/2`,
+  `column_sql/2`, `identity_expressions/2`, `identity_duplicates_sql/3`) moved
+  out of `mix ash_strangler.check`, which prints the same text as before.
+- **Obligation categories.** Every obligation carries a `category` — `:value`,
+  `:identity`, `:reconciliation` or `:other` — and the report counts its
+  non-pass rows per category and status under `"categories"`
+  (`AshStrangler.Estate.Obligations.categories/1`), with all four keys always
+  present.
+- **The difference between two reports.** `AshStrangler.Estate.Obligations.delta/2`
+  buckets two reports' obligation rows as `added`, `removed`, `regressed`,
+  `resolved` and `moved`. A `skipped` row is non-pass, so an unmeasured run
+  never reads as unchanged.
+
 - **A hop chain can start at a strangled or owned resource, and a hop names
   its relation without a deployment.** `AshStrangler.Facade.Hop.chain/1`
   accepts a strangled resource or an owned Postgres resource and returns its

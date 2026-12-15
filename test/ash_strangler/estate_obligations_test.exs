@@ -53,6 +53,50 @@ defmodule AshStrangler.EstateObligationsTest.Domain do
 
   resources do
     resource AshStrangler.EstateObligationsTest.Defaulted
+    resource AshStrangler.EstateObligationsTest.CiLogin
+  end
+end
+
+defmodule AshStrangler.EstateObligationsTest.CiLogin do
+  @moduledoc """
+  A resource with an identity over a case-insensitive login.
+
+  `legacy.users` holds a unique index on `login`, so two rows that differ only
+  by case satisfy the legacy schema — and collide under the `ci_string`
+  identity, which is the case this fixture exists to report.
+  """
+  use Ash.Resource,
+    domain: AshStrangler.EstateObligationsTest.Domain,
+    data_layer: AshPostgres.DataLayer,
+    extensions: [AshStrangler.Resource]
+
+  postgres do
+    table "ci_login_users"
+    schema "strangler"
+    repo AshStrangler.TestRepo
+    migrate? false
+  end
+
+  attributes do
+    attribute :id, :uuid, primary_key?: true, allow_nil?: false, writable?: false
+    attribute :login, :ci_string, public?: true
+  end
+
+  identities do
+    identity :unique_login, [:login]
+  end
+
+  actions do
+    defaults [:read]
+  end
+
+  strangler do
+    phase :read_from_legacy
+
+    source AshStrangler.Test.Legacy.Users do
+      key :id, from: :id, strategy: {:uuid_v5, namespace: "6b1e8b2c-6f6d-4a4a-9f1a-5b0e0d3c4a71"}
+      map :login, from: :login
+    end
   end
 end
 
@@ -169,6 +213,13 @@ defmodule AshStrangler.EstateObligationsTest do
 
       assert %{"status" => "error", "violations" => nil, "detail" => detail} = rows["O-E-BROKEN"]
       assert detail =~ "no_such_table"
+    end
+
+    test "the report counts the categories beside the summary", %{report: report} do
+      assert %{"value" => value, "identity" => %{}, "reconciliation" => %{}, "other" => %{}} =
+               report["categories"]
+
+      assert is_map(value)
     end
 
     test "the summary counts every status", %{report: report} do
@@ -388,6 +439,145 @@ defmodule AshStrangler.EstateObligationsTest do
                for({id, row} <- by_id(report), String.starts_with?(id, "GetTotal"), do: row)
 
       assert status in ["warn", "fail"]
+    end
+  end
+
+  describe "identity obligations" do
+    test "an identity whose keys all have mappings becomes a count obligation" do
+      resource = AshStrangler.EstateObligationsTest.CiLogin
+      obligations = Obligations.registry(estate([resource]))
+      id = "identity:#{inspect(resource)}.unique_login"
+
+      assert %AshStrangler.Estate.Obligation{
+               shape: :count,
+               severity: :error,
+               category: :identity,
+               source: source
+             } = Enum.find(obligations, &(&1.id == id))
+
+      assert source == inspect(resource)
+      assert String.contains?(Enum.find(obligations, &(&1.id == id)).sql, "citext")
+    end
+
+    test "a clean table passes and two case-variant rows collide" do
+      resource = AshStrangler.EstateObligationsTest.CiLogin
+      id = "identity:#{inspect(resource)}.unique_login"
+
+      assert %{"status" => "pass", "violations" => 0} =
+               by_id(Obligations.report(estate([resource]), repo: TestRepo))[id]
+
+      insert_legacy_user!(login: "dup")
+      insert_legacy_user!(login: "Dup")
+
+      report = Obligations.report(estate([resource]), repo: TestRepo)
+
+      assert %{"status" => "fail", "violations" => 1} = by_id(report)[id]
+      assert report["categories"]["identity"] == %{"fail" => 1}
+    end
+
+    test "the report counts non-pass rows per category, and the JSON survives" do
+      report =
+        Obligations.report(estate([AshStrangler.EstateObligationsTest.CiLogin]), repo: TestRepo)
+
+      assert %{
+               "value" => value,
+               "identity" => identity,
+               "reconciliation" => reconciliation,
+               "other" => other
+             } = report["categories"]
+
+      assert reconciliation == %{} and other == %{}
+      assert is_map(value) and is_map(identity)
+
+      assert MapSet.subset?(
+               MapSet.new(Map.keys(identity)),
+               MapSet.new(~w(pass fail warn error skipped))
+             )
+
+      assert {:ok, decoded} = Jason.decode(Catalog.encode(report))
+      assert decoded["categories"] == report["categories"]
+    end
+
+    test "a skipped row is counted as non-pass in its category" do
+      report =
+        Obligations.report(estate([AshStrangler.EstateObligationsTest.CiLogin]),
+          repo: TestRepo,
+          measure?: false
+        )
+
+      assert report["categories"]["identity"]["skipped"] == 1
+    end
+  end
+
+  describe "delta/2" do
+    defp row(id, status, violations \\ nil) do
+      %{"id" => id, "status" => status, "violations" => violations, "category" => "other"}
+    end
+
+    defp report_with(rows), do: %{"obligations" => rows}
+
+    test "one case per bucket" do
+      previous =
+        report_with([
+          row("kept", "fail", 2),
+          row("gone", "warn", 1),
+          row("resolved", "fail", 3),
+          row("moved", "warn", 1)
+        ])
+
+      current =
+        report_with([
+          row("kept", "fail", 5),
+          row("resolved", "pass"),
+          row("moved", "fail", 1),
+          row("fresh", "pass"),
+          row("fresh-bad", "error")
+        ])
+
+      delta = Obligations.delta(previous, current)
+
+      assert %{
+               "added" => added,
+               "removed" => removed,
+               "regressed" => regressed,
+               "resolved" => resolved,
+               "moved" => moved
+             } = delta
+
+      assert added == [
+               %{"id" => "fresh", "was" => nil, "is" => "pass"},
+               %{"id" => "fresh-bad", "was" => nil, "is" => "error"}
+             ]
+
+      assert removed == [%{"id" => "gone", "was" => "warn", "is" => nil}]
+      assert regressed == []
+      assert resolved == [%{"id" => "resolved", "was" => "fail", "is" => "pass"}]
+
+      assert moved == [
+               %{"id" => "kept", "was" => "fail", "is" => "fail"},
+               %{"id" => "moved", "was" => "warn", "is" => "fail"}
+             ]
+    end
+
+    test "a pass that turns non-pass regresses" do
+      previous = report_with([row("a", "pass")])
+      current = report_with([row("a", "fail", 1)])
+
+      assert Obligations.delta(previous, current)["regressed"] == [
+               %{"id" => "a", "was" => "pass", "is" => "fail"}
+             ]
+    end
+
+    test "two equal reports give five empty lists" do
+      report = report_with([row("a", "pass"), row("b", "fail", 1)])
+
+      assert Obligations.delta(report, report) == %{
+               "added" => [],
+               "removed" => [],
+               "regressed" => [],
+               "resolved" => [],
+               "moved" => []
+             }
     end
   end
 
