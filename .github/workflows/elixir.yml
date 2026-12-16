@@ -153,15 +153,32 @@ jobs:
           R='{"command":"probe","version":"1.0"}'
           RUNNER_BIN=deps/lynx/Lean/.lake/build/bin/Lynx-Runner
           echo "nproc=$(nproc)"; free -m | head -2; ulimit -n; ulimit -u
+          grep -E 'MemTotal|MemAvailable' /proc/meminfo
           ldd "$RUNNER_BIN" 2>&1 | grep -i "not found" || echo "ldd: all libraries resolved"
           lake --version
-          echo "--- worker probe (stdin held open; expect a failure JSON)"
-          ( printf '%s\n' "$R"; sleep 30 ) | timeout 120 lake --dir deps/lynx/Lean env "$RUNNER_BIN" --worker 2>&1 | tail -3
+          sudo dmesg 2>/dev/null | tail -5 || true
+          sudo apt-get install -y strace > /dev/null 2>&1 && echo "strace installed" || echo "strace unavailable"
+          # The worker's getRuntime imports the whole Lynx library; on hosted runners a
+          # worker has never answered within 15 minutes while main-mode requests answer
+          # immediately. Give it a long budget: does an import ever finish here?
+          echo "--- worker probe, 5-minute budget (stdin held open)"
+          ( printf '%s\n' "$R"; sleep 270 ) | timeout 300 lake --dir deps/lynx/Lean env "$RUNNER_BIN" --worker 2>&1 | tail -3
           echo "worker-probe done"
-          echo "--- main probe via lake exe (stdin held open; expect unsupported command)"
-          ( printf '%s\n' "$R"; sleep 30 ) | timeout 120 lake --dir deps/lynx/Lean --quiet exe Lynx/Lynx.Runner 2>&1 | tail -3
-          echo "main-probe done"
+          echo "--- worker probe under strace, 45 seconds, then kill"
+          sudo timeout 45 strace -f -tt -T -o tmp/worker.strace \
+            bash -c '( printf "%s\n" "$0"; sleep 40 ) | lake --dir deps/lynx/Lean env "$1" --worker' \
+            probe "$R" "$RUNNER_BIN" \
+            || echo "strace run ended (killed or exited)"
+          echo "--- last syscalls of the traced run"
+          tail -40 tmp/worker.strace 2>/dev/null || true
+          echo "--- syscall summary of the traced run"
+          sudo timeout 30 strace -f -c -o tmp/worker.summary \
+            bash -c '( printf "%s\n" "$0"; sleep 25 ) | lake --dir deps/lynx/Lean env "$1" --worker' \
+            probe "$R" "$RUNNER_BIN" \
+            || true
+          tail -30 tmp/worker.summary 2>/dev/null || true
           echo "--- real law in background; introspection at 120s"
+          mkdir -p tmp
           ( LYNX_CACHE=0 LYNX_EXPORT=tmp/export-probe mix test laws/uuid_v8_test.exs --only laws > tmp/probe-law.log 2>&1; echo "law-exit=$?" >> tmp/probe-law.log ) &
           LAW=$!
           sleep 120
@@ -176,7 +193,6 @@ jobs:
             tr '\0' '\n' < /proc/$pid/environ 2>/dev/null | grep -E '^(LEAN|ELAN|PATH)=' | head -6 || true
             ls -l /proc/$pid/fd 2>/dev/null | awk '{print $NF}' | tr '\n' ' '; echo
           done
-          sudo dmesg 2>/dev/null | tail -5 || true
           echo "--- law log tail"; tail -6 tmp/probe-law.log || true
           echo "--- waiting up to five more minutes for the law"
           for i in $(seq 1 10); do kill -0 $LAW 2>/dev/null || break; sleep 30; done
