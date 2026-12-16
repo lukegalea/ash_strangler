@@ -19,7 +19,7 @@ defmodule AshStrangler.Laws.RoundTripWidthsTest do
   postlude and not in a law.
 
   Not proven, and therefore not claimed: width lists outside the six named (the postlude covers
-  them, no law says so), nil parts, a quantified estate or tag, upper-case hex on input, and
+  them, no law says so), round-trip with nil parts (nil-output propagation is covered in nil_parts_test.exs), a quantified estate or tag, upper-case hex on input, and
   order preservation (that sorting the UUIDs sorts the keys).
 
   What is only measured: the SQL printer, and the string round trip over generated inputs of
