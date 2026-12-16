@@ -110,11 +110,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       MIX_ENV: laws
-      # Single workers while diagnosing the hosted stall. LYNX_DEBUG emits module timings
-      # when each group completes.
-      LEAN_NUM_THREADS: "1"
-      LYNX_JOBS: "1"
-      LYNX_DEBUG: lean
     # The laws need no database: `test/test_helper.exs` skips the repo under `:laws`.
     steps:
       - uses: actions/checkout@v4
@@ -206,9 +201,9 @@ jobs:
           echo "--- waiting up to five more minutes for the law"
           for i in $(seq 1 10); do kill -0 $LAW 2>/dev/null || break; sleep 30; done
           tail -8 tmp/probe-law.log || true
-      # A hosted job spent its 150-minute limit in the first file with no output. Run each
-      # file under a bound, with trace and module timings, then continue to collect data.
-      # Skipped on probe events, which answer the hang question in minutes instead.
+      # One file at a time under a bound: a single silent hang used to hold the runner
+      # until the job limit, and one file per step keeps the log useful if it happens
+      # again. The watchdog fix above is what makes the hosted runs finish at all.
       - name: Laws
         if: github.event_name != 'workflow_dispatch' && !startsWith(github.ref_name, 'ci/laws-runner-probe')
         run: |
@@ -216,7 +211,7 @@ jobs:
           for f in laws/*_test.exs; do
             echo "::group::$f"
             date -u +%T
-            if timeout --signal=TERM --kill-after=30s 15m env LYNX_EXPORT=tmp/export mix test --trace "$f" --only laws; then
+            if timeout --signal=TERM --kill-after=30s 15m env LYNX_EXPORT=tmp/export mix test "$f" --only laws; then
               echo "::notice::passed $f"
             else
               status=$?
