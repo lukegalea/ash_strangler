@@ -201,6 +201,7 @@ jobs:
           echo "--- waiting up to five more minutes for the law"
           for i in $(seq 1 10); do kill -0 $LAW 2>/dev/null || break; sleep 30; done
           tail -8 tmp/probe-law.log || true
+          exit 0
       # One file at a time under a bound: a single silent hang used to hold the runner
       # until the job limit, and one file per step keeps the log useful if it happens
       # again. The watchdog fix above is what makes the hosted runs finish at all.
