@@ -135,6 +135,7 @@ jobs:
         run: |
           curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: mix deps.get
       # The runner's worker mode carries an exit-time deadlock: its stdin watchdog task
       # holds the C stdin stream's lock inside a blocking read while the worker's
       # exit-time flush waits on that lock, so every worker that finishes its request
@@ -144,7 +145,6 @@ jobs:
       # here until josevalim/lynx takes it. Apply before anything compiles the dep.
       - name: Apply the runner watchdog fix
         run: patch -p1 --fuzz=3 < patches/lynx-worker-no-stdin-watchdog.patch
-      - run: mix deps.get
       - run: mix deps.compile
       - run: grep -c "No stdin watchdog" deps/lynx/Lean/Lynx/Runner/Command.lean
       # A diagnostic run answers why the laws job hangs here and nowhere else: every law
