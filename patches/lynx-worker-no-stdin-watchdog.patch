@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Luke Galea
+#
+# SPDX-License-Identifier: MIT
+diff --git a/deps/lynx/Lean/Lynx/Runner/Command.lean b/deps/lynx/Lean/Lynx/Runner/Command.lean
+index dbbcd0f..64f8051 100644
+--- a/deps/lynx/Lean/Lynx/Runner/Command.lean
++++ b/deps/lynx/Lean/Lynx/Runner/Command.lean
+@@ -1189,9 +1189,11 @@ private def serveWorker : IO UInt32 := do
+   Lean.initSearchPath (← Lean.findSysroot)
+   let stdin ← IO.getStdin
+   let request ← stdin.getLine
+-  let _ ← IO.asTask (prio := .dedicated) do
+-    let _ ← stdin.getLine
+-    (IO.Process.exit 1 : IO Unit)
++  -- No stdin watchdog here: a blocking `getLine` on a stream holds the C standard
++  -- stream's lock for as long as it waits, and the exit-time `_IO_flush_all` waits on
++  -- that very lock, which deadlocked the process after its result was written — the
++  -- runner then waited for a worker that could never terminate. A parent that dies
++  -- mid-request now leaves an orphan to the job's process cleanup instead.
+   let response ← try
+       let result ← work (← IO.ofExcept (Json.parse request))
+       pure (Json.mkObj [("status", toJson "ok"), ("result", result)])

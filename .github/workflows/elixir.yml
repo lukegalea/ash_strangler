@@ -110,11 +110,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       MIX_ENV: laws
-      # Single workers while diagnosing the hosted stall. LYNX_DEBUG emits module timings
-      # when each group completes.
-      LEAN_NUM_THREADS: "1"
-      LYNX_JOBS: "1"
-      LYNX_DEBUG: lean
     # The laws need no database: `test/test_helper.exs` skips the repo under `:laws`.
     steps:
       - uses: actions/checkout@v4
@@ -136,16 +131,88 @@ jobs:
           curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: mix deps.get
+      # The runner's worker mode carries an exit-time deadlock: its stdin watchdog task
+      # holds the C stdin stream's lock inside a blocking read while the worker's
+      # exit-time flush waits on that lock, so every worker that finishes its request
+      # never terminates and the main runner waits forever. gdb backtraces from the
+      # probe step pinned it (worker Thread 3 in getLine, Thread 4 in _IO_flush_all).
+      # This patch removes the watchdog; it is the candidate upstream fix, carried
+      # here until josevalim/lynx takes it. Apply before anything compiles the dep.
+      - name: Apply the runner watchdog fix
+        run: patch -p1 --fuzz=3 < patches/lynx-worker-no-stdin-watchdog.patch
       - run: mix deps.compile
-      # A hosted job spent its 150-minute limit in the first file with no output. Run each
-      # file under a bound, with trace and module timings, then continue to collect data.
+      - run: grep -c "No stdin watchdog" deps/lynx/Lean/Lynx/Runner/Command.lean
+      # A diagnostic run answers why the laws job hangs here and nowhere else: every law
+      # group sat for its whole 15-minute cap on the hosted runner (run 152845464279,
+      # exit=124 for all eight files) while the same files pass locally in under two
+      # minutes, and the runner emitted no output at all. This step probes the runner's
+      # startup and protocol directly, then introspects a live law run's processes: state,
+      # resident memory, thread states, kernel wait channel, file descriptors, and CPU
+      # ticks over ten seconds, which separates a stuck process from a computing one.
+      # Runs on manual dispatch and on pushes of a ci/laws-runner-probe* branch; the Laws
+      # step below skips those events, so a probe run costs minutes, not hours.
+      - name: Runner probe
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'ci/laws-runner-probe')
+        run: |
+          set -u
+          R='{"command":"probe","version":"1.0"}'
+          RUNNER_BIN=deps/lynx/Lean/.lake/build/bin/Lynx-Runner
+          echo "nproc=$(nproc)"; free -m | head -2; ulimit -n; ulimit -u
+          grep -E 'MemTotal|MemAvailable' /proc/meminfo
+          ldd "$RUNNER_BIN" 2>&1 | grep -i "not found" || echo "ldd: all libraries resolved"
+          lake --version
+          echo "uname: $(uname -a)"
+          lsb_release -d 2>/dev/null || true
+          sudo dmesg 2>/dev/null | grep -iE "oom|out of memory|hung" | tail -5 || echo "dmesg: no oom/hung entries"
+          sudo apt-get install -y strace gdb > /dev/null 2>&1 && echo "strace+gdb installed" || echo "install failed"
+          # Does the worker's runtime import depend on the task-manager thread count?
+          echo "--- worker probe with LEAN_NUM_THREADS=4 (60s)"
+          ( printf '%s\n' "$R"; sleep 50 ) | timeout 60 env LEAN_NUM_THREADS=4 lake --dir deps/lynx/Lean env "$RUNNER_BIN" --worker 2>&1 | tail -3
+          echo "--- worker probe with LEAN_NUM_THREADS unset (60s)"
+          ( printf '%s\n' "$R"; sleep 50 ) | timeout 60 env -u LEAN_NUM_THREADS lake --dir deps/lynx/Lean env "$RUNNER_BIN" --worker 2>&1 | tail -3
+          echo "--- strace of a worker for 45s (absolute output path)"
+          timeout 60 strace -f -tt -T -o /tmp/worker.strace \
+            bash -c '( printf "%s\n" "$0"; sleep 40 ) | lake --dir deps/lynx/Lean env "$1" --worker' \
+            probe "$R" "$RUNNER_BIN" || true
+          echo "--- last 30 syscalls of the traced worker"
+          tail -30 /tmp/worker.strace 2>/dev/null || true
+          echo "--- real law in background; gdb both runner processes at 120s"
+          mkdir -p tmp
+          ( LYNX_CACHE=0 LYNX_EXPORT=tmp/export-probe mix test laws/uuid_v8_test.exs --only laws > tmp/probe-law.log 2>&1; echo "law-exit=$?" >> tmp/probe-law.log ) &
+          LAW=$!
+          sleep 120
+          WPID=$(pgrep -f 'Lynx-Runner --worker' | head -1)
+          MPID=$(pgrep -x Lynx-Runner | head -1)
+          for pid in $WPID $MPID; do
+            [ -n "$pid" ] || continue
+            echo "== pid $pid $(tr '\0' ' ' < /proc/$pid/cmdline 2>/dev/null | cut -c1-120)"
+            grep -E '^(State|VmRSS|Threads)' /proc/$pid/status 2>/dev/null || true
+            c1=$(awk '{print $14+$15}' /proc/$pid/stat 2>/dev/null || echo 0); sleep 5; c2=$(awk '{print $14+$15}' /proc/$pid/stat 2>/dev/null || echo 0)
+            echo "cpu-ticks-over-5s=$((c2-c1))"
+            echo "-- kernel stacks (first 3 threads)"
+            for t in $(ls /proc/$pid/task 2>/dev/null | head -3); do
+              echo "tid $t: $(cat /proc/$pid/task/$t/stack 2>/dev/null | head -3 | tr '\n' ' ')"
+            done
+            echo "-- gdb user-space backtraces"
+            sudo timeout 60 gdb -p $pid -batch -ex 'set pagination off' -ex 'thread apply all bt' 2>/dev/null \
+              | grep -vE '^\[|Reading symbols|Downloading' | head -100 || echo "gdb failed"
+          done
+          echo "--- law log tail"; tail -6 tmp/probe-law.log || true
+          echo "--- waiting up to five more minutes for the law"
+          for i in $(seq 1 10); do kill -0 $LAW 2>/dev/null || break; sleep 30; done
+          tail -8 tmp/probe-law.log || true
+          exit 0
+      # One file at a time under a bound: a single silent hang used to hold the runner
+      # until the job limit, and one file per step keeps the log useful if it happens
+      # again. The watchdog fix above is what makes the hosted runs finish at all.
       - name: Laws
+        if: github.event_name != 'workflow_dispatch' && !startsWith(github.ref_name, 'ci/laws-runner-probe')
         run: |
           failed=0
           for f in laws/*_test.exs; do
             echo "::group::$f"
             date -u +%T
-            if timeout --signal=TERM --kill-after=30s 15m env LYNX_EXPORT=tmp/export mix test --trace "$f" --only laws; then
+            if timeout --signal=TERM --kill-after=30s 15m env LYNX_EXPORT=tmp/export mix test "$f" --only laws; then
               echo "::notice::passed $f"
             else
               status=$?
