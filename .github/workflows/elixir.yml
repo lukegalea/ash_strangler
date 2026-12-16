@@ -156,42 +156,41 @@ jobs:
           grep -E 'MemTotal|MemAvailable' /proc/meminfo
           ldd "$RUNNER_BIN" 2>&1 | grep -i "not found" || echo "ldd: all libraries resolved"
           lake --version
-          sudo dmesg 2>/dev/null | tail -5 || true
-          sudo apt-get install -y strace > /dev/null 2>&1 && echo "strace installed" || echo "strace unavailable"
-          # The worker's getRuntime imports the whole Lynx library; on hosted runners a
-          # worker has never answered within 15 minutes while main-mode requests answer
-          # immediately. Give it a long budget: does an import ever finish here?
-          echo "--- worker probe, 5-minute budget (stdin held open)"
-          ( printf '%s\n' "$R"; sleep 270 ) | timeout 300 lake --dir deps/lynx/Lean env "$RUNNER_BIN" --worker 2>&1 | tail -3
-          echo "worker-probe done"
-          echo "--- worker probe under strace, 45 seconds, then kill"
-          sudo timeout 45 strace -f -tt -T -o tmp/worker.strace \
+          echo "uname: $(uname -a)"
+          lsb_release -d 2>/dev/null || true
+          sudo dmesg 2>/dev/null | grep -iE "oom|out of memory|hung" | tail -5 || echo "dmesg: no oom/hung entries"
+          sudo apt-get install -y strace gdb > /dev/null 2>&1 && echo "strace+gdb installed" || echo "install failed"
+          # Does the worker's runtime import depend on the task-manager thread count?
+          echo "--- worker probe with LEAN_NUM_THREADS=4 (60s)"
+          ( printf '%s\n' "$R"; sleep 50 ) | timeout 60 env LEAN_NUM_THREADS=4 lake --dir deps/lynx/Lean env "$RUNNER_BIN" --worker 2>&1 | tail -3
+          echo "--- worker probe with LEAN_NUM_THREADS unset (60s)"
+          ( printf '%s\n' "$R"; sleep 50 ) | timeout 60 env -u LEAN_NUM_THREADS lake --dir deps/lynx/Lean env "$RUNNER_BIN" --worker 2>&1 | tail -3
+          echo "--- strace of a worker for 45s (absolute output path)"
+          timeout 60 strace -f -tt -T -o /tmp/worker.strace \
             bash -c '( printf "%s\n" "$0"; sleep 40 ) | lake --dir deps/lynx/Lean env "$1" --worker' \
-            probe "$R" "$RUNNER_BIN" \
-            || echo "strace run ended (killed or exited)"
-          echo "--- last syscalls of the traced run"
-          tail -40 tmp/worker.strace 2>/dev/null || true
-          echo "--- syscall summary of the traced run"
-          sudo timeout 30 strace -f -c -o tmp/worker.summary \
-            bash -c '( printf "%s\n" "$0"; sleep 25 ) | lake --dir deps/lynx/Lean env "$1" --worker' \
-            probe "$R" "$RUNNER_BIN" \
-            || true
-          tail -30 tmp/worker.summary 2>/dev/null || true
-          echo "--- real law in background; introspection at 120s"
+            probe "$R" "$RUNNER_BIN" || true
+          echo "--- last 30 syscalls of the traced worker"
+          tail -30 /tmp/worker.strace 2>/dev/null || true
+          echo "--- real law in background; gdb both runner processes at 120s"
           mkdir -p tmp
           ( LYNX_CACHE=0 LYNX_EXPORT=tmp/export-probe mix test laws/uuid_v8_test.exs --only laws > tmp/probe-law.log 2>&1; echo "law-exit=$?" >> tmp/probe-law.log ) &
           LAW=$!
           sleep 120
-          PIDS="$(pgrep -x Lynx-Runner || true; pgrep -x lake || true; pgrep -x beam.smp || true)"
-          for pid in $PIDS; do
-            echo "== pid $pid: $(tr '\0' ' ' < /proc/$pid/cmdline 2>/dev/null | cut -c1-140)"
+          WPID=$(pgrep -f 'Lynx-Runner --worker' | head -1)
+          MPID=$(pgrep -x Lynx-Runner | head -1)
+          for pid in $WPID $MPID; do
+            [ -n "$pid" ] || continue
+            echo "== pid $pid $(tr '\0' ' ' < /proc/$pid/cmdline 2>/dev/null | cut -c1-120)"
             grep -E '^(State|VmRSS|Threads)' /proc/$pid/status 2>/dev/null || true
-            echo "wchan=$(cat /proc/$pid/wchan 2>/dev/null)"
-            c1=$(awk '{print $14+$15}' /proc/$pid/stat 2>/dev/null || echo 0); sleep 10; c2=$(awk '{print $14+$15}' /proc/$pid/stat 2>/dev/null || echo 0)
-            echo "cpu-ticks-over-10s=$((c2-c1))"
-            ps -L -o tid,stat,pcpu,wchan:24,comm -p $pid 2>/dev/null | head -12 || true
-            tr '\0' '\n' < /proc/$pid/environ 2>/dev/null | grep -E '^(LEAN|ELAN|PATH)=' | head -6 || true
-            ls -l /proc/$pid/fd 2>/dev/null | awk '{print $NF}' | tr '\n' ' '; echo
+            c1=$(awk '{print $14+$15}' /proc/$pid/stat 2>/dev/null || echo 0); sleep 5; c2=$(awk '{print $14+$15}' /proc/$pid/stat 2>/dev/null || echo 0)
+            echo "cpu-ticks-over-5s=$((c2-c1))"
+            echo "-- kernel stacks (first 3 threads)"
+            for t in $(ls /proc/$pid/task 2>/dev/null | head -3); do
+              echo "tid $t: $(cat /proc/$pid/task/$t/stack 2>/dev/null | head -3 | tr '\n' ' ')"
+            done
+            echo "-- gdb user-space backtraces"
+            sudo timeout 60 gdb -p $pid -batch -ex 'set pagination off' -ex 'thread apply all bt' 2>/dev/null \
+              | grep -vE '^\[|Reading symbols|Downloading' | head -100 || echo "gdb failed"
           done
           echo "--- law log tail"; tail -6 tmp/probe-law.log || true
           echo "--- waiting up to five more minutes for the law"
