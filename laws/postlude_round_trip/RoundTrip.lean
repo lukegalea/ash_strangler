@@ -531,4 +531,194 @@ theorem round_trip_core' {β : Type} (f : Lynx.Term → Except Lynx.Exception β
     show (Elixir.AshStrangler.UuidV8.«decode/4» _ _ _ _ v >>= f) = _
     rw [h']
 
+
+/-- The generalized header, as a copy of the decoder's lemma in `DecodeBits.lean`
+(this postlude does not import it). -/
+theorem hL_net (e t a b : Nat) (he : e ≤ 65535) (ht1 : 1 ≤ t) (ht2 : t ≤ 4095)
+    (ha : a < 1048576) (hb : b < 4096) :
+    integerBits ((e : Nat) : Int) 16 false ++ (integerBits ((t : Nat) : Int) 12 false ++ (integerBits ((a : Nat) : Int) 20 false ++ (integerBits 8 4 false ++ (integerBits ((b : Nat) : Int) 12 false ++ (integerBits 2 2 false ++ integerBits 0 62 false))))) =
+    integerBits ((e * 2 ^ 112 + t * 2 ^ 100 + a * 2 ^ 80 + 8 * 2 ^ 76 + b * 2 ^ 64 + 2 * 2 ^ 62 : Nat) : Int) 128 false := by
+  generalize hN : (e * 2 ^ 112 + t * 2 ^ 100 + a * 2 ^ 80 + 8 * 2 ^ 76 + b * 2 ^ 64 + 2 * 2 ^ 62 : Nat) = N
+  have hNd : N = e * 2 ^ 112 + t * 2 ^ 100 + a * 2 ^ 80 + 8 * 2 ^ 76 + b * 2 ^ 64 + 2 * 2 ^ 62 := hN.symm
+  rw [show (128 : Nat) = 16 + 112 from rfl, integerBits_add, ← Int.natCast_shiftRight]
+  congr 1
+  · exact hcong e _ 16 (by rw [hNd]; simp only [Nat.shiftRight_eq_div_pow, Nat.reducePow]; omega)
+  rw [show (112 : Nat) = 12 + 100 from rfl, integerBits_add, ← Int.natCast_shiftRight]
+  congr 1
+  · exact hcong t _ 12 (by rw [hNd]; simp only [Nat.shiftRight_eq_div_pow, Nat.reducePow]; omega)
+  rw [show (100 : Nat) = 20 + 80 from rfl, integerBits_add, ← Int.natCast_shiftRight]
+  congr 1
+  · exact hcong a _ 20 (by rw [hNd]; simp only [Nat.shiftRight_eq_div_pow, Nat.reducePow]; omega)
+  rw [show (80 : Nat) = 4 + 76 from rfl, integerBits_add, ← Int.natCast_shiftRight]
+  congr 1
+  · exact hcong 8 _ 4 (by rw [hNd]; simp only [Nat.shiftRight_eq_div_pow, Nat.reducePow]; omega)
+  rw [show (76 : Nat) = 12 + 64 from rfl, integerBits_add, ← Int.natCast_shiftRight]
+  congr 1
+  · exact hcong b _ 12 (by rw [hNd]; simp only [Nat.shiftRight_eq_div_pow, Nat.reducePow]; omega)
+  rw [show (64 : Nat) = 2 + 62 from rfl, integerBits_add, ← Int.natCast_shiftRight]
+  congr 1
+  · exact hcong 2 _ 2 (by rw [hNd]; simp only [Nat.shiftRight_eq_div_pow, Nat.reducePow]; omega)
+  · exact hcong 0 _ 62 (by rw [hNd]; simp only [Nat.reducePow]; omega)
+
+theorem hL'_net (e t a b N : Nat) (he : e ≤ 65535) (ht1 : 1 ≤ t) (ht2 : t ≤ 4095)
+    (ha : a < 1048576) (hb : b < 4096)
+    (hN : N = e * 2 ^ 112 + t * 2 ^ 100 + a * 2 ^ 80 + 8 * 2 ^ 76 + b * 2 ^ 64 + 2 * 2 ^ 62) :
+    integerBits ((e : Nat) : Int) 16 false ++ (integerBits ((t : Nat) : Int) 12 false ++ (integerBits (a : Int) 20 false ++ (integerBits 8 4 false ++ (integerBits (b : Int) 12 false ++ (integerBits 2 2 false ++ integerBits 0 62 false))))) =
+    integerBits (N : Int) 128 false := by
+  subst hN
+  exact hL_net e t a b he ht1 ht2 ha hb
+
+/-- The generalized encode: the header guards discharged by the estate and tag
+ranges, the packed integer carrying all three quantified values. -/
+theorem encode_net (depth e t m N : Nat) (he : e ≤ 65535) (ht1 : 1 ≤ t) (ht2 : t ≤ 4095)
+    (hm : m < 4294967296)
+    (hN : N = e * 2 ^ 112 + t * 2 ^ 100 + m / 4096 * 2 ^ 80 + 8 * 2 ^ 76 + m % 4096 * 2 ^ 64 + 2 * 2 ^ 62) :
+    Elixir.AshStrangler.UuidV8.«encode/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table depth)
+      (Lynx.Term.integer ((e : Nat) : Int)) (Lynx.Term.integer ((t : Nat) : Int))
+      (Lynx.Term.list [Lynx.Term.integer 32])
+      (Lynx.Term.list [Lynx.Term.integer ((m : Int) - 2147483648)])
+      = Elixir.AshStrangler.UuidV8.«format/1» (ofBits (integerBits (N : Int) 128 false)) := by
+  have e1 : ((-1 : Int) <<< 31) = -2147483648 := by decide
+  have e2 : ((1 : Int) <<< 31) = 2147483648 := by decide
+  have hA : ¬ (compare ((m : Int) - 2147483648) (-2147483648) = Ordering.lt) := by rw [Int.compare_eq_lt]; omega
+  have hB : (compare ((m : Int) - 2147483648) 2147483648) = Ordering.lt := by rw [Int.compare_eq_lt]; omega
+  have hE2n : e < 65536 := by omega
+  have hE1 : (0 : Int) ≤ (e : Int) := by omega
+  have hG : (compare ((e : Nat) : Int) 0).isGE = true := by
+    first
+      | simp
+      | (rw [Ordering.isGE_iff_ne_lt?]; simp)
+      | (have h : ¬ (compare ((e : Nat) : Int) 0 = Ordering.lt) := by rw [Int.compare_eq_lt]; omega
+         cases hc : compare ((e : Nat) : Int) 0 <;> simp_all)
+  have hG1 : (compare ((t : Nat) : Int) 1).isGE = true := by
+    cases hc : compare ((t : Nat) : Int) 1
+    · rw [Int.compare_eq_lt] at hc; omega
+    · rfl
+    · rfl
+  have hEi : (e : Int) ≤ 65535 := by omega
+  have hTi : (t : Int) ≤ 4095 := by omega
+  have hm12 : m / 4096 < 1048576 := by omega
+  have hm4 : m % 4096 < 4096 := by omega
+  simp (config := {decide := true}) [e1, e2, hA, hB, he, ht1, ht2, hE2n, hE1, hG, hG1, hEi, hTi,  Elixir.AshStrangler.UuidV8.«encode/4», Elixir.AshStrangler.UuidV8.«check_header!/3», Elixir.AshStrangler.UuidV8.«valid_widths?/1», Elixir.AshStrangler.UuidV8.«sum_widths/1», Lynx.Except.orElse, Lynx.Except.andAlso, Lynx.Except.guard, Erlang.erlang.«==/2», Erlang.erlang.«not/1», Erlang.erlang.«>/2», Erlang.erlang.«length/1», Erlang.erlang.«/=/2», Erlang.erlang.«is_integer/1», Elixir.Enum.«any?/2», Elixir.Enum.«predicate_list/3», Erlang.program.«Elixir.AshStrangler.UuidV8:-encode/4-fun-0-/1».pure, Elixir.AshStrangler.UuidV8.«-encode/4-fun-0-/1», Elixir.AshStrangler.UuidV8.«pack_payload/2», Elixir.AshStrangler.UuidV8.«offset!/2», Erlang.erlang.«bsl/2», Erlang.erlang.«-/1», Erlang.erlang.«</2», Erlang.erlang.«>=/2», Erlang.erlang.«+/2_integers», Erlang.erlang.«-/2_integers»]
+
+  have hP : integerBits (m : Int) 32 false ++ integerBits 0 62 false
+      = integerBits ((m / 4096 : Nat) : Int) 20 false ++ (integerBits ((m % 4096 : Nat) : Int) 12 false ++ integerBits 0 62 false) := by
+    rw [show (32 : Nat) = 20 + 12 from rfl, integerBits_add, List.append_assoc]
+    congr 1
+    · apply hcong
+      simp [Nat.shiftRight_eq_div_pow]
+    · congr 1
+      apply hcong
+      simp
+  have hs32 : integerSegment (Lynx.Term.integer (m : Int)) (Lynx.Term.integer 32) 1 false = .ok (ofBits (integerBits (m : Int) 32 false)) :=
+    integerSegment_bits (m : Int) 32
+  have hs62 : integerSegment (Lynx.Term.integer 0) (Lynx.Term.integer 62) 1 false = .ok (ofBits (integerBits 0 62 false)) :=
+    integerSegment_bits 0 62
+  have hbe : binarySegment (Lynx.Term.bitstring ⟨#[]⟩ 0 (valid_aligned _)) (Lynx.Term.atom "all") 1 = .ok (ofBits []) :=
+    binarySegment_bits []
+  simp only [Except.bind, hs32, hbe, append_bits, List.append_nil, binarySegment_bits, ofBits_bitSize]
+  have hlen32 : (integerBits (m : Int) 32 false).length = 32 := integerBits_length _ _ _
+  simp [bsz, hlen32, Erlang.erlang.«-/2_integers», hs62, binarySegment_bits, append_bits]
+  have m20 := mp20 ((m / 4096 : Nat) : Int) (integerBits ((m % 4096 : Nat) : Int) 12 false ++ integerBits 0 62 false)
+  have m12 := mp12 ((m % 4096 : Nat) : Int) (integerBits 0 62 false)
+  have m62 := mp62 0 ([] : List Bool)
+  have hd20 : decodeInteger (integerBits ((m / 4096 : Nat) : Int) 20 false) false = ((m / 4096 : Nat) : Int) := by
+    have := decodeInteger_integerBits (m / 4096) 20
+    rw [this]; simp <;> omega
+  have hd12 : decodeInteger (integerBits ((m % 4096 : Nat) : Int) 12 false) false = ((m % 4096 : Nat) : Int) := by
+    have := decodeInteger_integerBits (m % 4096) 12
+    rw [this]; simp <;> omega
+  have hd62 : ((decodeInteger (integerBits 0 62 false) false : Nat) : Int) = 0 := by
+    have := decodeInteger_integerBits 0 62
+    simpa using this
+  rw [hP]
+  have m62' : matchInteger (ofBits (integerBits 0 62 false)) (Lynx.Term.integer 62) 1 false false
+      = some (Lynx.Term.integer (decodeInteger (integerBits 0 62 false) false), ofBits []) := by simpa using m62
+  have hend : matchEnd (ofBits ([] : List Bool)) = true := by simp [matchEnd_bits]
+  simp only [m20, m12, m62', hd20, hd12, hd62, extract_some, hend]
+  simp only [Except.bind, sg16, sg12, sg20, sg4, sg2, sg62, append_bits]
+  rw [hL'_net e t (m / 4096) (m % 4096) N he ht1 ht2 hm12 hm4 hN]
+  rfl
+
+/-- The header guards of `check_header!/3` hold for every in-range estate and tag at `[32]`. -/
+theorem check_header_ok (e t : Nat) (he : e ≤ 65535) (ht1 : 1 ≤ t) (ht2 : t ≤ 4095) :
+    Elixir.AshStrangler.UuidV8.«check_header!/3» (Lynx.Term.integer ((e : Nat) : Int))
+      (Lynx.Term.integer ((t : Nat) : Int)) (Lynx.Term.list [Lynx.Term.integer 32])
+      = .ok (Lynx.Term.atom "ok") := by
+  have hE2n : e < 65536 := by omega
+  have hE1 : (0 : Int) ≤ (e : Int) := by omega
+  have hG : (compare ((e : Nat) : Int) 0).isGE = true := by
+    first
+      | simp
+      | (have h : ¬ (compare ((e : Nat) : Int) 0 = Ordering.lt) := by rw [Int.compare_eq_lt]; omega
+         cases hc : compare ((e : Nat) : Int) 0 <;> simp_all)
+  have hG1 : (compare ((t : Nat) : Int) 1).isGE = true := by
+    cases hc : compare ((t : Nat) : Int) 1
+    · rw [Int.compare_eq_lt] at hc; omega
+    · rfl
+    · rfl
+  have hEi : (e : Int) ≤ 65535 := by omega
+  have hTi : (t : Int) ≤ 4095 := by omega
+  simp (config := {decide := true}) [he, ht1, ht2, hE2n, hE1, hG, hG1, hEi, hTi,  Elixir.AshStrangler.UuidV8.«encode/4», Elixir.AshStrangler.UuidV8.«check_header!/3», Elixir.AshStrangler.UuidV8.«valid_widths?/1», Elixir.AshStrangler.UuidV8.«sum_widths/1», Lynx.Except.orElse, Lynx.Except.andAlso, Lynx.Except.guard, Erlang.erlang.«==/2», Erlang.erlang.«not/1», Erlang.erlang.«>/2», Erlang.erlang.«length/1», Erlang.erlang.«/=/2», Erlang.erlang.«is_integer/1», Elixir.Enum.«any?/2», Elixir.Enum.«predicate_list/3», Erlang.program.«Elixir.AshStrangler.UuidV8:-encode/4-fun-0-/1».pure, Elixir.AshStrangler.UuidV8.«-encode/4-fun-0-/1», Elixir.AshStrangler.UuidV8.«pack_payload/2», Elixir.AshStrangler.UuidV8.«offset!/2», Erlang.erlang.«bsl/2», Erlang.erlang.«-/1», Erlang.erlang.«</2», Erlang.erlang.«>=/2», Erlang.erlang.«+/2_integers», Erlang.erlang.«-/2_integers»]
+
+theorem round_trip_core_net (depth e t m N : Nat) (he : e ≤ 65535) (ht1 : 1 ≤ t) (ht2 : t ≤ 4095)
+    (hm : m < 4294967296)
+    (hN : N = e * 2 ^ 112 + t * 2 ^ 100 + m / 4096 * 2 ^ 80 + 8 * 2 ^ 76 + m % 4096 * 2 ^ 64 + 2 * 2 ^ 62) :
+    (Elixir.AshStrangler.UuidV8.«encode/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table depth)
+      (Lynx.Term.integer ((e : Nat) : Int)) (Lynx.Term.integer ((t : Nat) : Int))
+      (Lynx.Term.list [Lynx.Term.integer 32])
+      (Lynx.Term.list [Lynx.Term.integer ((m : Int) - 2147483648)])).bind
+      (fun x => Elixir.AshStrangler.UuidV8.«decode/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table depth)
+        (Lynx.Term.integer ((e : Nat) : Int)) (Lynx.Term.integer ((t : Nat) : Int))
+        (Lynx.Term.list [Lynx.Term.integer 32]) x)
+      = Elixir.AshStrangler.UuidV8.«decode_bits/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table depth)
+        (Lynx.Term.integer ((e : Nat) : Int)) (Lynx.Term.integer ((t : Nat) : Int))
+        (Lynx.Term.list [Lynx.Term.integer 32]) (ofBits (integerBits (N : Int) 128 false)) := by
+  have hN2 : N < 2 ^ 128 := by
+    rw [hN]
+    simp only [Nat.reducePow]
+    omega
+  rw [encode_net depth e t m N he ht1 ht2 hm hN]
+  refine Eq.trans ?_ (decode_fmt _ _ _ _ N hN2)
+  rw [BR1 N 16]
+
+theorem round_trip_core'_net {β : Type} (f : Lynx.Term → Except Lynx.Exception β)
+    (depth e t m N : Nat) (he : e ≤ 65535) (ht1 : 1 ≤ t) (ht2 : t ≤ 4095) (hm : m < 4294967296)
+    (hN : N = e * 2 ^ 112 + t * 2 ^ 100 + m / 4096 * 2 ^ 80 + 8 * 2 ^ 76 + m % 4096 * 2 ^ 64 + 2 * 2 ^ 62) :
+    (do
+      let _1 ← Elixir.AshStrangler.UuidV8.«encode/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table depth)
+        (Lynx.Term.integer ((e : Nat) : Int)) (Lynx.Term.integer ((t : Nat) : Int))
+        (Lynx.Term.list [Lynx.Term.integer 32])
+        (Lynx.Term.list [Lynx.Term.integer ((m : Int) - 2147483648)])
+      let _2 ← Elixir.AshStrangler.UuidV8.«decode/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table depth)
+        (Lynx.Term.integer ((e : Nat) : Int)) (Lynx.Term.integer ((t : Nat) : Int))
+        (Lynx.Term.list [Lynx.Term.integer 32]) _1
+      f _2)
+      = (do
+      let _2 ← Elixir.AshStrangler.UuidV8.«decode_bits/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table depth)
+        (Lynx.Term.integer ((e : Nat) : Int)) (Lynx.Term.integer ((t : Nat) : Int))
+        (Lynx.Term.list [Lynx.Term.integer 32]) (ofBits (integerBits (N : Int) 128 false))
+      f _2) := by
+  have h := round_trip_core_net depth e t m N he ht1 ht2 hm hN
+  generalize Elixir.AshStrangler.UuidV8.«encode/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table depth)
+      (Lynx.Term.integer ((e : Nat) : Int)) (Lynx.Term.integer ((t : Nat) : Int))
+      (Lynx.Term.list [Lynx.Term.integer 32])
+      (Lynx.Term.list [Lynx.Term.integer ((m : Int) - 2147483648)]) = E at h ⊢
+  cases E with
+  | error err =>
+    have h2 : (Except.error err : Except Lynx.Exception Lynx.Term) = Elixir.AshStrangler.UuidV8.«decode_bits/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table depth)
+        (Lynx.Term.integer ((e : Nat) : Int)) (Lynx.Term.integer ((t : Nat) : Int))
+        (Lynx.Term.list [Lynx.Term.integer 32]) (ofBits (integerBits (N : Int) 128 false)) := h
+    rw [← h2]
+    rfl
+  | ok v =>
+    have h' : Elixir.AshStrangler.UuidV8.«decode/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table depth)
+        (Lynx.Term.integer ((e : Nat) : Int)) (Lynx.Term.integer ((t : Nat) : Int))
+        (Lynx.Term.list [Lynx.Term.integer 32]) v
+        = Elixir.AshStrangler.UuidV8.«decode_bits/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table depth)
+        (Lynx.Term.integer ((e : Nat) : Int)) (Lynx.Term.integer ((t : Nat) : Int))
+        (Lynx.Term.list [Lynx.Term.integer 32]) (ofBits (integerBits (N : Int) 128 false)) := h
+    show (Elixir.AshStrangler.UuidV8.«decode/4» _ _ _ _ v >>= f) = _
+    rw [h']
+
 end Elixir.AshStrangler.UuidV8.RT

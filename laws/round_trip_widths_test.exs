@@ -18,9 +18,20 @@ defmodule AshStrangler.Laws.RoundTripWidthsTest do
   has no way to name "every list of widths", so the quantification over widths lives in the
   postlude and not in a law.
 
-  Not proven, and therefore not claimed: width lists outside the six named (the postlude covers
-  them, no law says so), round-trip with nil parts (nil-output propagation is covered in nil_parts_test.exs), a quantified estate or tag, upper-case hex on input, and
-  order preservation (that sorting the UUIDs sorts the keys).
+  The group also holds `order_32`: for estate 0, kind tag 1 and width 32, encoding preserves
+  the integer order in the hex text. For every `p1 < p2` in the signed 32-bit range,
+  `encode(0, 1, [32], [p1])` is strictly less than `encode(0, 1, [32], [p2])` in the Erlang
+  term order, so sorting the UUIDs sorts the keys. Its proof reduces to the byte-value order
+  core in `postlude_order/Order.lean`: the term compare on bitstrings is compareLex over the
+  bits, which for equal-length byte lists equals the big-endian value order. It lives in this
+  group because its postlude imports the decoder, round-trip and widths postludes, and a
+  group's postludes are only elaborated against definitions the group's laws reach; an
+  encode-only group cannot check them from a cold cache.
+
+  Not proven, and therefore not claimed: order for widths other than 32, several parts, nil
+  parts or a quantified estate or tag; width lists outside the six named (the postlude covers
+  them, no law says so), round-trip with nil parts (nil-output propagation is covered in nil_parts_test.exs), a quantified estate or tag at these widths (`round_trip_header_test.exs` proves one at `[32]`), upper-case hex on input, and
+  order preservation beyond `order_32`.
 
   What is only measured: the SQL printer, and the string round trip over generated inputs of
   every width, in `uuid_v8_test.exs`, against a real Postgres.
@@ -44,7 +55,7 @@ defmodule AshStrangler.Laws.RoundTripWidthsTest do
     cutoff(&Elixir.ArgumentError.exception/1)
     cutoff(&Elixir.Range.size/1)
 
-    postlude(["postlude_decode_bits", "postlude_round_trip", "postlude_widths"])
+    postlude(["postlude_decode_bits", "postlude_round_trip", "postlude_widths", "postlude_order"])
 
     law(round_trip_16(part),
       requires: is_integer(part) and part >= -32_768 and part <= 32_767,
@@ -191,6 +202,45 @@ defmodule AshStrangler.Laws.RoundTripWidthsTest do
         simp only [«round_trip_16_16_16_16_16:ensures/5», Lynx.apply_eq]
         exact Elixir.AshStrangler.UuidV8.W.rt_ens depth (16, (n1 + 32768).toNat) [(16, (n2 + 32768).toNat), (16, (n3 + 32768).toNat), (16, (n4 + 32768).toNat), (16, (n5 + 32768).toNat)] (by simp [Elixir.AshStrangler.UuidV8.W.Fit] <;> omega) (by simp) _ _ rfl (by simp [Elixir.AshStrangler.UuidV8.W.pT] <;> omega)
         ⟩
+      """
+    )
+
+    law(order_32(p1, p2),
+      requires:
+        is_integer(p1) and p1 >= -2_147_483_648 and p1 <= 2_147_483_647 and
+          is_integer(p2) and p2 >= -2_147_483_648 and p2 <= 2_147_483_647 and p1 < p2,
+      ensures: UuidV8.encode(0, 1, [32], [p1]) < UuidV8.encode(0, 1, [32], [p2]),
+      proof: ~LEAN"""
+      exact ⟨0, fun depth _ => by
+        rw [«order_32:requires/2»] at requires
+        simp only [Elixir.AshStrangler.UuidV8.W.andAlso_iff, and_assoc] at requires
+        obtain ⟨a1, b1, c1, a2, b2, c2, d⟩ := requires
+        obtain ⟨n1, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a1
+        obtain ⟨n2, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a2
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b1 b2
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c1 c2
+        have hm1 : (n1 + 2147483648).toNat < 4294967296 := by omega
+        have hm2 : (n2 + 2147483648).toNat < 4294967296 := by omega
+        -- the strict order from the requires' `p1 < p2`
+        have dlt : (n1 : Int) < (n2 : Int) :=
+          Elixir.AshStrangler.UuidV8.O.lt_of_lt_ok _ _ d
+        obtain ⟨m1, hm1i, hm1lt⟩ : ∃ m : Nat, (n1 : Int) + 2147483648 = (m : Int) ∧ m < 4294967296 :=
+          ⟨(n1 + 2147483648).toNat, by omega, by omega⟩
+        obtain ⟨m2, hm2i, hm2lt⟩ : ∃ m : Nat, (n2 : Int) + 2147483648 = (m : Int) ∧ m < 4294967296 :=
+          ⟨(n2 + 2147483648).toNat, by omega, by omega⟩
+        have hm1lt2 : m1 < m2 := by omega
+        have hsub1 : (n1 : Int) = (m1 : Int) - 2147483648 := by omega
+        have hsub2 : (n2 : Int) = (m2 : Int) - 2147483648 := by omega
+        subst hsub1
+        subst hsub2
+        simp only [«order_32:ensures/2», Lynx.apply_eq]
+        obtain ⟨N1, hN1def⟩ : ∃ N : Nat, N = 2 ^ 100 + m1 / 4096 * 2 ^ 80 + 8 * 2 ^ 76
+            + m1 % 4096 * 2 ^ 64 + 2 * 2 ^ 62 := ⟨_, rfl⟩
+        obtain ⟨N2, hN2def⟩ : ∃ N : Nat, N = 2 ^ 100 + m2 / 4096 * 2 ^ 80 + 8 * 2 ^ 76
+            + m2 % 4096 * 2 ^ 64 + 2 * 2 ^ 62 := ⟨_, rfl⟩
+        exact Elixir.AshStrangler.UuidV8.O.order_term_core depth m1 m2 N1 N2 hm1lt hm2lt
+          hN1def hN2def (Elixir.AshStrangler.UuidV8.O.hN_lt hm1lt hm2lt hN1def hN2def hm1lt2)
+      ⟩
       """
     )
   end
