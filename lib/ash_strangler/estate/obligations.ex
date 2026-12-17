@@ -17,7 +17,17 @@ defmodule AshStrangler.Estate.Obligations do
       (`shares_key_with`), `key-disjoint:<view>:<a>+<b>`: the ids of the view that
       more than one of them produces. Its severity is `:error`: such an id is
       two rows a write cannot tell apart;
+    * for each identity of a strangled resource whose keys all have mappings,
+      `identity:<resource>.<identity>`: no two legacy rows collide under the
+      identity's normalised expressions, because Ash plans upserts against it.
+      An identity with an unmapped key yields nothing;
     * whatever each plug-in returns from `c:AshStrangler.Estate.Plugin.obligations/1`.
+
+  Every obligation carries a `category` (`AshStrangler.Estate.Obligation`):
+  `:value` — a stored value the mapping cannot read; `:identity` — two rows the
+  new model cannot tell apart; `:reconciliation` — two copies of one row that
+  disagree; `:other` — everything else. The report counts them under
+  `"categories"`, and `delta/2` reads the difference between two reports.
 
   `report/3` measures them and returns the report below. `mix ash_strangler.check
   --estate` writes it as JSON.
@@ -55,6 +65,16 @@ defmodule AshStrangler.Estate.Obligations do
   (violations of an `:error`), `error` (the query could not run) or `skipped`
   (`measure?: false`). `failed?/1` is true for `fail` and `error` and for any
   estate problem: an obligation that could not be measured is not green.
+
+  ## Categories and the difference between two runs
+
+  `categories/1` counts the non-pass rows per category and status. Being generic
+  over statuses, it also counts a host's own statuses alongside the library's.
+
+  `delta/2` reads two reports' obligation rows and buckets the difference:
+  `added`, `removed`, `regressed`, `resolved` and `moved`. A `skipped` row is
+  non-pass, so an unmeasured run never reads as unchanged: everything it did not
+  measure shows up as `regressed` or `moved` against a run that did.
   """
 
   alias AshStrangler.{Derived, Estate, Info, Migration, Obligations, Union}
@@ -69,7 +89,8 @@ defmodule AshStrangler.Estate.Obligations do
 
     (resource_obligations(modules) ++
        element_obligations(modules) ++
-       key_disjoint_obligations(modules) ++ plugin_obligations(estate))
+       key_disjoint_obligations(modules) ++
+       identity_obligations(modules) ++ plugin_obligations(estate))
     |> Enum.sort_by(& &1.id)
   end
 
@@ -98,6 +119,7 @@ defmodule AshStrangler.Estate.Obligations do
       "catalog" => %{"path" => evaluated.catalog_path, "sha256" => evaluated.catalog_sha256},
       "measured" => measure? and Enum.any?(rows, &(&1["status"] != "error")),
       "summary" => summary(rows),
+      "categories" => categories(rows),
       "problems" =>
         evaluated.problems
         |> Enum.map(
@@ -112,6 +134,96 @@ defmodule AshStrangler.Estate.Obligations do
   @spec failed?(map()) :: boolean()
   def failed?(%{"summary" => summary, "problems" => problems}),
     do: summary["fail"] + summary["error"] > 0 or problems != []
+
+  @doc """
+  The non-pass rows of a report's obligations (or of any list of obligation
+  rows), counted per `category` and `status`.
+
+  All four category keys are always present and sorted, so a category with no
+  finding still says so. Generic over statuses: it counts whatever statuses the
+  rows carry, the library's and a host's alike.
+  """
+  @spec categories([map()]) :: map()
+  def categories(rows) do
+    counted =
+      Enum.reduce(rows, %{}, fn row, acc ->
+        if row["status"] == "pass" do
+          acc
+        else
+          category = row["category"] || "other"
+          statuses = Map.get(acc, category, %{})
+
+          Map.put(
+            acc,
+            category,
+            Map.update(statuses, row["status"], 1, fn n -> n + 1 end)
+          )
+        end
+      end)
+
+    for category <- ~w(value identity reconciliation other),
+        into: %{},
+        do: {category, counted |> Map.get(category, %{}) |> Map.new() |> Enum.sort() |> Map.new()}
+  end
+
+  @doc """
+  The difference between two reports' obligation rows, keyed by id.
+
+  `previous` is the earlier report, `current` the later one. Non-pass is any
+  status other than `pass`, so a `skipped` row counts as not measured. Buckets:
+
+    * `added` — an id only in `current`;
+    * `removed` — an id only in `previous`;
+    * `regressed` — was `pass`, is now non-pass;
+    * `resolved` — was non-pass, is now `pass`;
+    * `moved` — non-pass in both, and the status or the `violations` differ.
+
+  Every entry is `%{"id" => id, "was" => status | nil, "is" => status | nil}`;
+  each list is sorted by id and all five keys are always present.
+  """
+  @spec delta(map(), map()) :: map()
+  def delta(previous, current) do
+    older = by_id(previous)
+    newer = by_id(current)
+    non_pass? = fn row -> row && row["status"] != "pass" end
+
+    entry = fn id, was, is -> %{"id" => id, "was" => was, "is" => is} end
+
+    added =
+      for {id, row} <- newer, not Map.has_key?(older, id), do: entry.(id, nil, row["status"])
+
+    removed =
+      for {id, row} <- older, not Map.has_key?(newer, id), do: entry.(id, row["status"], nil)
+
+    regressed =
+      for {id, row} <- newer,
+          was = older[id],
+          was["status"] == "pass" and non_pass?.(row),
+          do: entry.(id, was["status"], row["status"])
+
+    resolved =
+      for {id, row} <- older,
+          is = newer[id],
+          non_pass?.(row) and is["status"] == "pass",
+          do: entry.(id, row["status"], is["status"])
+
+    moved =
+      for {id, row} <- older,
+          is = newer[id],
+          non_pass?.(row) and non_pass?.(is) and
+            (row["status"] != is["status"] or row["violations"] != is["violations"]),
+          do: entry.(id, row["status"], is["status"])
+
+    %{
+      "added" => Enum.sort_by(added, & &1["id"]),
+      "removed" => Enum.sort_by(removed, & &1["id"]),
+      "regressed" => Enum.sort_by(regressed, & &1["id"]),
+      "resolved" => Enum.sort_by(resolved, & &1["id"]),
+      "moved" => Enum.sort_by(moved, & &1["id"])
+    }
+  end
+
+  defp by_id(report), do: Map.new(report["obligations"], &{&1["id"], &1})
 
   # --- the registry ------------------------------------------------------------
 
@@ -128,7 +240,8 @@ defmodule AshStrangler.Estate.Obligations do
         sql: finding.assertion,
         shape: Obligations.assertion_shape(finding.assertion),
         severity: finding.severity,
-        source: inspect(module)
+        source: inspect(module),
+        category: :value
       }
     end
   end
@@ -148,7 +261,8 @@ defmodule AshStrangler.Estate.Obligations do
         sql: Derived.Sql.element_census_sql(module, source),
         shape: :census,
         severity: :warning,
-        source: inspect(module)
+        source: inspect(module),
+        category: :value
       }
     end
   end
@@ -168,7 +282,34 @@ defmodule AshStrangler.Estate.Obligations do
         sql: Union.Sql.key_disjoint_census_sql(module, group),
         shape: :census,
         severity: :error,
-        source: inspect(module)
+        source: inspect(module),
+        category: :identity
+      }
+    end
+  end
+
+  # An identity of a strangled resource becomes an obligation only when every key
+  # of it has a mapping to group by; one with an unmapped key yields nothing.
+  defp identity_obligations(modules) do
+    for module <- modules,
+        Code.ensure_loaded?(module),
+        function_exported?(module, :spark_dsl_config, 0),
+        Info.strangled?(module),
+        identity <- Ash.Resource.Info.identities(module),
+        expressions = AshStrangler.Check.identity_expressions(module, identity),
+        not Enum.any?(expressions, &is_nil/1) do
+      %Obligation{
+        id: "identity:#{inspect(module)}.#{identity.name}",
+        summary:
+          "no two legacy rows collide under the identity's normalised expressions; " <>
+            "Ash plans upserts against #{identity.name}",
+        denominator:
+          "distinct #{Enum.join(identity.keys, ", ")} groups of #{Info.relation(module)}",
+        sql: AshStrangler.Check.identity_duplicates_sql(module, identity, expressions),
+        shape: :count,
+        severity: :error,
+        source: inspect(module),
+        category: :identity
       }
     end
   end
@@ -278,6 +419,7 @@ defmodule AshStrangler.Estate.Obligations do
       "denominator" => obligation.denominator,
       "severity" => to_string(obligation.severity),
       "status" => status,
+      "category" => to_string(obligation.category),
       "violations" => violations,
       "total" => total,
       "detail" => detail
