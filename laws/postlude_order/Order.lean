@@ -1,0 +1,453 @@
+-- SPDX-FileCopyrightText: 2026 Luke Galea
+--
+-- SPDX-License-Identifier: MIT
+
+module
+public import Lynx
+public import Elixir.Base
+public import Elixir.AshStrangler.UuidV8
+public import Erlang.program
+public import DecodeBits
+public import RoundTrip
+public import Widths
+@[expose] public section
+
+set_option maxHeartbeats 8000000
+set_option maxRecDepth 200000
+
+open Lynx.Term.Bitstring
+open Elixir.AshStrangler.UuidV8.RT
+open Elixir.AshStrangler.UuidV8.W
+
+namespace Elixir.AshStrangler.UuidV8.O
+
+/-- The two ASCII hex digits of one byte. -/
+def hexDigitByte (n : Nat) : Nat := if n < 10 then 48 + n else 87 + n
+
+/-- The two ASCII hex digits of one byte, as a byte pair. -/
+def pb (b : Nat) : List UInt8 :=
+  [UInt8.ofNat (hexDigitByte (b / 16)), UInt8.ofNat (hexDigitByte (b % 16))]
+
+theorem hexDigitByte_le {n m : Nat} (hle : n ≤ m) : hexDigitByte n ≤ hexDigitByte m := by
+  unfold hexDigitByte; split <;> split <;> omega
+
+theorem hexDigitByte_mono {n m : Nat} (hlt : n < m) (hmb : m ≤ 15) :
+    hexDigitByte n < hexDigitByte m := by
+  unfold hexDigitByte
+  split <;> split <;> omega
+
+theorem hexDigitByte_inj {n m : Nat} (h : hexDigitByte n = hexDigitByte m) : n = m := by
+  unfold hexDigitByte at h
+  split at h <;> split at h <;> omega
+
+theorem hexDigitByte_lt_256 {n : Nat} (hn : n ≤ 15) : hexDigitByte n < 256 := by
+  unfold hexDigitByte; split <;> omega
+
+theorem ofNat_lt_ofNat {n m : Nat} (h : n < m) (hm : m < 256) :
+    UInt8.ofNat n < UInt8.ofNat m := by
+  rw [UInt8.lt_iff_toNat_lt, UInt8.toNat_ofNat', UInt8.toNat_ofNat',
+    Nat.mod_eq_of_lt (Nat.lt_trans h hm), Nat.mod_eq_of_lt hm]
+  exact h
+
+theorem compareUInt8_lt {b1 b2 : UInt8} (h : b1.toNat < b2.toNat) :
+    (Ord.compare b1 b2) = Ordering.lt :=
+  compareOfLessAndEq_eq_lt.mpr h
+
+theorem compareUInt8_eq (b : UInt8) : (Ord.compare b b) = Ordering.eq := by
+  show compareOfLessAndEq b b = Ordering.eq
+  unfold compareOfLessAndEq
+  split
+  · rename_i h1; exact absurd h1 (by simp only [UInt8.lt_iff_toNat_lt]; omega)
+  · split
+    · rfl
+    · rename_i h2; exact absurd (rfl : b = b) h2
+
+theorem compareUInt8_gt {b1 b2 : UInt8} (h : b2.toNat < b1.toNat) :
+    (Ord.compare b1 b2) = Ordering.gt := by
+  show compareOfLessAndEq b1 b2 = Ordering.gt
+  unfold compareOfLessAndEq
+  split
+  · rename_i h1; exact absurd h1 (by simp only [UInt8.lt_iff_toNat_lt]; omega)
+  · split
+    · rename_i h2; exact absurd h2 (by intro he; subst he; omega)
+    · rfl
+
+/-- A hex digit pair orders as its byte, even with tails appended. -/
+theorem compareLex_pb_lt {b1 b2 : Nat} (hlt : b1 < b2) (hmb2 : b2 ≤ 255) (X Y : List UInt8) :
+    List.compareLex Ord.compare (pb b1 ++ X) (pb b2 ++ Y) = Ordering.lt := by
+  by_cases hhi : b1 / 16 = b2 / 16
+  · have hlo : b1 % 16 < b2 % 16 := by omega
+    have hh2 : UInt8.ofNat (hexDigitByte (b1 % 16)) < UInt8.ofNat (hexDigitByte (b2 % 16)) :=
+      ofNat_lt_ofNat (hexDigitByte_mono hlo (by omega))
+        (hexDigitByte_lt_256 (by omega : b2 % 16 ≤ 15))
+    simp only [pb, List.cons_append, List.nil_append]
+    rw [List.compareLex_cons_cons,
+      show (hexDigitByte (b2 / 16) = hexDigitByte (b1 / 16)) by rw [hhi],
+      compareUInt8_eq (UInt8.ofNat (hexDigitByte (b1 / 16)))]
+    show List.compareLex Ord.compare (UInt8.ofNat (hexDigitByte (b1 % 16)) :: X)
+        (UInt8.ofNat (hexDigitByte (b2 % 16)) :: Y) = Ordering.lt
+    rw [List.compareLex_cons_cons, compareUInt8_lt hh2]
+    rfl
+  · have hdle : hexDigitByte (b1 / 16) ≤ hexDigitByte (b2 / 16) :=
+      hexDigitByte_le (by omega : b1 / 16 ≤ b2 / 16)
+    have hne : hexDigitByte (b1 / 16) ≠ hexDigitByte (b2 / 16) :=
+      fun hc => hhi (hexDigitByte_inj hc)
+    have hh : UInt8.ofNat (hexDigitByte (b1 / 16)) < UInt8.ofNat (hexDigitByte (b2 / 16)) := by
+      rcases Nat.lt_trichotomy (hexDigitByte (b1 / 16)) (hexDigitByte (b2 / 16)) with h | h | h
+      · exact ofNat_lt_ofNat h (hexDigitByte_lt_256 (by omega : b2 / 16 ≤ 15))
+      · exact absurd h hne
+      · exact absurd h (by omega)
+    simp only [pb, List.cons_append, List.nil_append]
+    rw [List.compareLex_cons_cons, compareUInt8_lt hh]
+    rfl
+
+/-- Stripping a shared prefix does not change the comparison. -/
+theorem compareLex_app_same (p x y : List UInt8) :
+    List.compareLex Ord.compare (p ++ x) (p ++ y) = List.compareLex Ord.compare x y := by
+  induction p with
+  | nil => rfl
+  | cons h t ih =>
+    rw [List.cons_append, List.cons_append, List.compareLex_cons_cons, ih]
+    rw [show (Ord.compare h h) = Ordering.eq from compareUInt8_eq h]
+    rfl
+
+/-- The big-endian numeric value of a byte list. -/
+def byteVal (l : List UInt8) : Nat :=
+  l.foldl (fun acc b => acc * 256 + b.toNat) 0
+
+/-- Folding the big-endian step from an arbitrary accumulator. -/
+theorem byteVal_from (a : Nat) (l : List UInt8) :
+    l.foldl (fun acc b => acc * 256 + b.toNat) a = a * 256 ^ l.length + byteVal l := by
+  induction l generalizing a with
+  | nil => simp [byteVal, Nat.pow_zero]
+  | cons b r ih =>
+    show List.foldl (fun acc b => acc * 256 + b.toNat) (a * 256 + b.toNat) r
+        = a * 256 ^ (r.length + 1)
+          + List.foldl (fun acc b => acc * 256 + b.toNat) 0 (b :: r)
+    rw [ih (a * 256 + b.toNat), Nat.pow_succ, Nat.add_mul, Nat.mul_assoc,
+      byteVal, List.foldl_cons, Nat.zero_mul, Nat.zero_add, ih b.toNat,
+      Nat.mul_comm (256 ^ r.length) 256, Nat.add_assoc]
+    rfl
+
+theorem byteVal_cons (b : UInt8) (r : List UInt8) :
+    byteVal (b :: r) = byteVal r + b.toNat * 256 ^ r.length := by
+  show List.foldl (fun acc b => acc * 256 + b.toNat) 0 (b :: r)
+      = byteVal r + b.toNat * 256 ^ r.length
+  rw [List.foldl_cons, byteVal_from (0 * 256 + b.toNat) r, byteVal,
+    Nat.zero_mul, Nat.zero_add, Nat.add_comm]
+
+theorem byteVal_lt_bound (l : List UInt8) : byteVal l < 256 ^ l.length := by
+  induction l with
+  | nil => simp [byteVal]
+  | cons b r ih =>
+    have hb : b.toNat ≤ 255 :=
+      Nat.le_of_lt_succ (Nat.lt_of_lt_of_le b.toNat_lt (Nat.le_of_eq (rfl : (2 ^ 8 : Nat) = 256)))
+    rw [byteVal_cons, List.length_cons, Nat.pow_succ, Nat.mul_comm (256 ^ r.length) 256]
+    have h2 : b.toNat * 256 ^ r.length ≤ 255 * 256 ^ r.length :=
+      Nat.mul_le_mul hb (Nat.le_refl _)
+    omega
+
+theorem byteVal_lt_head {b1 b2 : UInt8} {r1 r2 : List UInt8}
+    (hlt : b1.toNat < b2.toNat) (hlen : r1.length = r2.length) :
+    byteVal (b1 :: r1) < byteVal (b2 :: r2) := by
+  rw [byteVal_cons, byteVal_cons, hlen]
+  have h1 : byteVal r1 < 256 ^ r2.length := by rw [← hlen]; exact byteVal_lt_bound r1
+  calc byteVal r1 + b1.toNat * 256 ^ r2.length
+      < 256 ^ r2.length + b1.toNat * 256 ^ r2.length :=
+        Nat.add_lt_add_right h1 (b1.toNat * 256 ^ r2.length)
+    _ = Nat.succ b1.toNat * 256 ^ r2.length :=
+        (Nat.add_comm _ _).trans (Nat.succ_mul _ _).symm
+    _ ≤ b2.toNat * 256 ^ r2.length :=
+        Nat.mul_le_mul (Nat.succ_le_of_lt hlt) (Nat.le_refl _)
+    _ ≤ byteVal r2 + b2.toNat * 256 ^ r2.length := Nat.le_add_left _ _
+
+/-- Big-endian byte lists of equal length order exactly as their values. -/
+theorem compareLex_bytes (l1 l2 : List UInt8) (hlen : l1.length = l2.length) :
+    (List.compareLex Ord.compare l1 l2 = .lt ↔ byteVal l1 < byteVal l2) := by
+  induction l1 generalizing l2 with
+  | nil =>
+    cases l2 with
+    | nil => simp [List.compareLex, byteVal]
+    | cons b r => simp [List.length_cons] at hlen
+  | cons b1 r1 ih =>
+    cases l2 with
+    | nil => simp [List.length_cons] at hlen
+    | cons b2 r2 =>
+      have hlen' : r1.length = r2.length := by
+        simp only [List.length_cons] at hlen
+        omega
+      rw [List.compareLex_cons_cons]
+      rcases Nat.lt_trichotomy b1.toNat b2.toNat with hlt | heq | hgt
+      · rw [compareUInt8_lt hlt]
+        constructor
+        · intro _; exact byteVal_lt_head hlt hlen'
+        · intro _; rfl
+      · have hb : b1 = b2 := UInt8.toNat_inj.mp heq
+        subst hb
+        rw [compareUInt8_eq _, byteVal_cons, byteVal_cons,
+          show ((Ordering.eq : Ordering).then (List.compareLex Ord.compare r1 r2))
+              = List.compareLex Ord.compare r1 r2 from rfl, ih r2 hlen', ← hlen']
+        constructor <;> omega
+      · rw [compareUInt8_gt hgt]
+        constructor
+        · intro h; exact Ordering.noConfusion h
+        · intro h
+          have hrev : byteVal (b2 :: r2) < byteVal (b1 :: r1) :=
+            byteVal_lt_head hgt hlen'.symm
+          omega
+
+/-! ## Bit layer: compareLex over the bits of byte lists -/
+
+/-- The 8 bits of one byte, most significant first. -/
+def byteBits (c : UInt8) : List Bool :=
+  [(c.toBitVec : BitVec 8).getMsbD 0, (c.toBitVec : BitVec 8).getMsbD 1,
+    (c.toBitVec : BitVec 8).getMsbD 2, (c.toBitVec : BitVec 8).getMsbD 3,
+    (c.toBitVec : BitVec 8).getMsbD 4, (c.toBitVec : BitVec 8).getMsbD 5,
+    (c.toBitVec : BitVec 8).getMsbD 6, (c.toBitVec : BitVec 8).getMsbD 7]
+
+/-- The big-endian bit value of a bool list. -/
+def bitsVal (l : List Bool) : Nat :=
+  l.foldl (fun acc b => acc * 2 + b.toNat) 0
+
+theorem bitsVal_from (a : Nat) (l : List Bool) :
+    l.foldl (fun acc b => acc * 2 + b.toNat) a = a * 2 ^ l.length + bitsVal l := by
+  induction l generalizing a with
+  | nil => simp [bitsVal, Nat.pow_zero]
+  | cons b r ih =>
+    show List.foldl (fun acc b => acc * 2 + b.toNat) (a * 2 + b.toNat) r
+        = a * 2 ^ (r.length + 1)
+          + List.foldl (fun acc b => acc * 2 + b.toNat) 0 (b :: r)
+    rw [ih (a * 2 + b.toNat), Nat.pow_succ, Nat.add_mul, Nat.mul_assoc,
+      List.foldl_cons, Nat.zero_mul, Nat.zero_add, ih b.toNat,
+      Nat.mul_comm (2 ^ r.length) 2, Nat.add_assoc]
+
+theorem bitsVal_cons (b : Bool) (r : List Bool) :
+    bitsVal (b :: r) = bitsVal r + b.toNat * 2 ^ r.length := by
+  show List.foldl (fun acc b => acc * 2 + b.toNat) 0 (b :: r)
+      = bitsVal r + b.toNat * 2 ^ r.length
+  rw [List.foldl_cons, bitsVal_from (0 * 2 + b.toNat) r, bitsVal,
+    Nat.zero_mul, Nat.zero_add, Nat.add_comm]
+
+theorem bitsVal_lt_bound (l : List Bool) : bitsVal l < 2 ^ l.length := by
+  induction l with
+  | nil => simp [bitsVal]
+  | cons b r ih =>
+    have hb : b.toNat ≤ 1 := by cases b <;> simp
+    rw [bitsVal_cons, List.length_cons, Nat.pow_succ, Nat.mul_comm (2 ^ r.length) 2]
+    have h2 : b.toNat * 2 ^ r.length ≤ 1 * 2 ^ r.length :=
+      Nat.mul_le_mul hb (Nat.le_refl _)
+    omega
+
+theorem bitsVal_ofBoolListBE (l : List Bool) :
+    bitsVal l = (BitVec.ofBoolListBE l).toNat := by
+  induction l with
+  | nil => rfl
+  | cons b bs ih =>
+    rw [bitsVal_cons, ih]
+    show (BitVec.ofBoolListBE bs).toNat + b.toNat * 2 ^ bs.length
+        = (BitVec.cons b (BitVec.ofBoolListBE bs)).toNat
+    rw [BitVec.toNat_cons', Nat.shiftLeft_eq, Nat.add_comm]
+
+theorem vec_byteBits (c : UInt8) :
+    (c.toBitVec : BitVec 8) = BitVec.ofBoolListBE (byteBits c) := by
+  apply BitVec.eq_of_getMsbD_eq
+  intro i
+  simp only [byteBits, List.length_map, List.length_range]
+  rw [BitVec.getMsbD_ofBoolListBE]
+  by_cases hi : i < 8
+  · match i, hi with
+    | 0, h => simp [BitVec.getMsbD, BitVec.getLsbD, List.getD, List.getElem?_map,
+        List.getElem?_range h]
+    | 1, h => simp [BitVec.getMsbD, BitVec.getLsbD, List.getD, List.getElem?_map,
+        List.getElem?_range h]
+    | 2, h => simp [BitVec.getMsbD, BitVec.getLsbD, List.getD, List.getElem?_map,
+        List.getElem?_range h]
+    | 3, h => simp [BitVec.getMsbD, BitVec.getLsbD, List.getD, List.getElem?_map,
+        List.getElem?_range h]
+    | 4, h => simp [BitVec.getMsbD, BitVec.getLsbD, List.getD, List.getElem?_map,
+        List.getElem?_range h]
+    | 5, h => simp [BitVec.getMsbD, BitVec.getLsbD, List.getD, List.getElem?_map,
+        List.getElem?_range h]
+    | 6, h => simp [BitVec.getMsbD, BitVec.getLsbD, List.getD, List.getElem?_map,
+        List.getElem?_range h]
+    | 7, h => simp [BitVec.getMsbD, BitVec.getLsbD, List.getD, List.getElem?_map,
+        List.getElem?_range h]
+  · simp [BitVec.getMsbD, List.getD, List.getElem?_map, hi]
+
+theorem bitsVal_byteBits (c : UInt8) : bitsVal (byteBits c) = c.toNat := by
+  rw [bitsVal_ofBoolListBE (byteBits c), ← vec_byteBits c]
+  rfl
+
+theorem compareLex_refl (l : List UInt8) : List.compareLex Ord.compare l l = Ordering.eq := by
+  induction l with
+  | nil => rfl
+  | cons h t ih => rw [List.compareLex_cons_cons, compareUInt8_eq h, ih]; rfl
+
+theorem compareLex_app_eq_len (x y a b : List UInt8) (hlen : x.length = y.length) :
+    List.compareLex Ord.compare (x ++ a) (y ++ b)
+      = (List.compareLex Ord.compare x y).then (List.compareLex Ord.compare a b) := by
+  induction x generalizing y with
+  | nil =>
+    cases y with
+    | nil => rfl
+    | cons yh yt => simp [List.length_cons] at hlen
+  | cons xh xt ih =>
+    cases y with
+    | nil => simp [List.length_cons] at hlen
+    | cons yh yt =>
+      have hlen' : xt.length = yt.length := by
+        simp only [List.length_cons] at hlen
+        omega
+      rw [List.cons_append, List.cons_append, List.compareLex_cons_cons,
+        List.compareLex_cons_cons, ih yt hlen']
+      cases hc : (Ord.compare xh yh) <;> rfl
+
+theorem toBits_push (arr : ByteArray) (b : UInt8) :
+    toBits (arr.push b) 0 = toBits arr 0 ++ byteBits b := by
+  have h0 : bitSize arr 0 = arr.size * 8 := by
+    unfold bitSize
+    by_cases hn : arr.size = 0
+    · rw [if_pos hn]; omega
+    · rw [if_neg hn, if_pos rfl]
+  have hp : bitSize (arr.push b) 0 = (arr.size + 1) * 8 := by
+    simp [bitSize, ByteArray.size_push]
+  rw [toBits, toBits, byteBits, hp, h0,
+    show ((arr.size + 1) * 8) = arr.size * 8 + 8 from by omega,
+    List.range_add, List.map_append]
+  rw [show ((List.range (arr.size * 8)).map
+        (fun i => (arr.push b : ByteArray)[i / 8]!.toBitVec.getMsbD (i % 8)))
+      = (List.range (arr.size * 8)).map
+        (fun i => arr[i / 8]!.toBitVec.getMsbD (i % 8))
+    from List.map_congr_left (fun i hi => by
+      have hi' : i < arr.size * 8 := List.mem_range.mp hi
+      have h8 : i / 8 < arr.size := by omega
+      simp [ByteArray.getElem!_push_lt arr b (i / 8) h8])]
+  rw [List.map_map, Function.comp_def]
+  rw [show ((List.range 8).map
+        (fun j => (arr.push b : ByteArray)[(arr.size * 8 + j) / 8]!.toBitVec.getMsbD
+          ((arr.size * 8 + j) % 8)))
+      = byteBits b
+    from by
+      simp only [byteBits]
+      exact List.map_congr_left (fun j hjmem => by
+        rcases j with _ | _ | _ | _ | _ | _ | _ | _ | _
+        · have hidx : (arr.size * 8 + 0) / 8 = arr.size := by omega
+          rw [show ((arr.size * 8 + 0) % 8) = 0 from by omega, hidx,
+            ByteArray.getElem!_push arr b arr.size]
+          simp [byteBits]
+        · have hidx : (arr.size * 8 + 0 + 1) / 8 = arr.size := by omega
+          rw [show ((arr.size * 8 + 0 + 1) % 8) = 0 + 1 from by omega, hidx,
+            ByteArray.getElem!_push arr b arr.size]
+          simp [byteBits]
+        · have hidx : (arr.size * 8 + 0 + 1 + 1) / 8 = arr.size := by omega
+          rw [show ((arr.size * 8 + 0 + 1 + 1) % 8) = 0 + 1 + 1 from by omega, hidx,
+            ByteArray.getElem!_push arr b arr.size]
+          simp [byteBits]
+        · have hidx : (arr.size * 8 + 0 + 1 + 1 + 1) / 8 = arr.size := by omega
+          rw [show ((arr.size * 8 + 0 + 1 + 1 + 1) % 8) = 0 + 1 + 1 + 1 from by omega, hidx,
+            ByteArray.getElem!_push arr b arr.size]
+          simp [byteBits]
+        · have hidx : (arr.size * 8 + 0 + 1 + 1 + 1 + 1) / 8 = arr.size := by omega
+          rw [show ((arr.size * 8 + 0 + 1 + 1 + 1 + 1) % 8) = 0 + 1 + 1 + 1 + 1 from by omega, hidx,
+            ByteArray.getElem!_push arr b arr.size]
+          simp [byteBits]
+        · have hidx : (arr.size * 8 + 0 + 1 + 1 + 1 + 1 + 1) / 8 = arr.size := by omega
+          rw [show ((arr.size * 8 + 0 + 1 + 1 + 1 + 1 + 1) % 8) = 0 + 1 + 1 + 1 + 1 + 1 from by omega, hidx,
+            ByteArray.getElem!_push arr b arr.size]
+          simp [byteBits]
+        · have hidx : (arr.size * 8 + 0 + 1 + 1 + 1 + 1 + 1 + 1) / 8 = arr.size := by omega
+          rw [show ((arr.size * 8 + 0 + 1 + 1 + 1 + 1 + 1 + 1) % 8) = 0 + 1 + 1 + 1 + 1 + 1 + 1 from by omega, hidx,
+            ByteArray.getElem!_push arr b arr.size]
+          simp [byteBits]
+        · have hidx : (arr.size * 8 + 0 + 1 + 1 + 1 + 1 + 1 + 1 + 1) / 8 = arr.size := by omega
+          rw [show ((arr.size * 8 + 0 + 1 + 1 + 1 + 1 + 1 + 1 + 1) % 8) = 0 + 1 + 1 + 1 + 1 + 1 + 1 + 1 from by omega, hidx,
+            ByteArray.getElem!_push arr b arr.size]
+          simp [byteBits]
+        · simp only [List.mem_range] at hjmem; omega)]
+  rfl
+
+theorem pairV_parts (c : Nat) (hc : c < 256) :
+    RT.pairV c / 256 = hexDigitByte (c / 16) ∧ RT.pairV c % 256 = hexDigitByte (c % 16) := by
+  unfold RT.pairV
+  rw [show RT.hexChar (c / 16) = hexDigitByte (c / 16) from rfl,
+    show RT.hexChar (c % 16) = hexDigitByte (c % 16) from rfl]
+  have he : hexDigitByte (c % 16) < 256 := hexDigitByte_lt_256 (by omega)
+  constructor <;> omega
+
+theorem pb_eq (b : UInt8) : RT.pb b = pb b.toNat := by
+  have hv := pairV_parts b.toNat (by simpa using b.toNat_lt)
+  have h2 : UInt8.ofNat (RT.pairV b.toNat)
+      = UInt8.ofNat (hexDigitByte (b.toNat % 16)) := by
+    rw [UInt8.ofNat_eq_iff_mod_eq_toNat, show ((2 : Nat) ^ 8) = 256 from rfl, hv.2,
+      UInt8.toNat_ofNat', Nat.mod_eq_of_lt (hexDigitByte_lt_256 (by omega))]
+  simp only [RT.pb, pb, hv.1, h2]
+
+/-! ## Hex text layer: hyphens, order induction, format bridge -/
+
+/-- Hex digits with hyphens inserted after byte positions 3, 5, 7 and 9. -/
+def hexSep : Nat → List UInt8 → List UInt8
+  | _, [] => []
+  | i, b :: r => pb b.toNat ++ (if i = 3 ∨ i = 5 ∨ i = 7 ∨ i = 9 then [45] else []) ++ hexSep (i + 1) r
+
+theorem hexSep_hy (i : Nat) (b : UInt8) (r : List UInt8)
+    (h : i = 3 ∨ i = 5 ∨ i = 7 ∨ i = 9) :
+    hexSep i (b :: r) = pb b.toNat ++ [45] ++ hexSep (i + 1) r := by
+  simp only [hexSep]
+  rw [if_pos h, List.append_assoc]
+
+theorem hexSep_nohy (i : Nat) (b : UInt8) (r : List UInt8)
+    (h : ¬(i = 3 ∨ i = 5 ∨ i = 7 ∨ i = 9)) :
+    hexSep i (b :: r) = pb b.toNat ++ hexSep (i + 1) r := by
+  simp only [hexSep, if_neg h, List.append_nil]
+
+theorem order_hex : ∀ (i : Nat) (B1 : List UInt8) (B2 : List UInt8), B1.length = B2.length →
+    byteVal B1 < byteVal B2 →
+    List.compareLex Ord.compare (hexSep i B1) (hexSep i B2) = Ordering.lt := by
+  intro i B1
+  induction B1 generalizing i with
+  | nil =>
+    intro B2 hlen hval
+    cases B2 with
+    | nil => simp [byteVal] at hval
+    | cons b r => simp [List.length_cons] at hlen
+  | cons b1 r1 ih =>
+    intro B2 hlen hval
+    cases B2 with
+    | nil => simp [List.length_cons] at hlen
+    | cons b2 r2 =>
+      have hlen' : r1.length = r2.length := by
+        simp only [List.length_cons] at hlen
+        omega
+      rcases Nat.lt_trichotomy b1.toNat b2.toNat with hlt | heq | hgt
+      · have hb2 : b2.toNat ≤ 255 :=
+          Nat.le_of_lt_succ (Nat.lt_of_lt_of_le b2.toNat_lt (Nat.le_of_eq (rfl : (2 ^ 8 : Nat) = 256)))
+        exact compareLex_pb_lt hlt hb2 _ _
+      · have hb : b1 = b2 := UInt8.toNat_inj.mp heq
+        subst hb
+        have hrv : byteVal r1 < byteVal r2 := by
+          rw [byteVal_cons, byteVal_cons] at hval
+          have hpow : (256 : Nat) ^ r2.length = 256 ^ r1.length := by rw [← hlen']
+          rw [hpow] at hval
+          omega
+        by_cases hy : i = 3 ∨ i = 5 ∨ i = 7 ∨ i = 9
+        · rw [hexSep_hy _ _ _ hy, hexSep_hy _ _ _ hy, compareLex_app_same _]
+          exact ih (i + 1) r2 hlen' hrv
+        · rw [hexSep_nohy _ _ _ hy, hexSep_nohy _ _ _ hy, compareLex_app_same _]
+          exact ih (i + 1) r2 hlen' hrv
+      · have hrev : byteVal (b2 :: r2) < byteVal (b1 :: r1) :=
+          byteVal_lt_head hgt (by omega)
+        omega
+
+theorem order_core (B1 B2 : List UInt8) (hlen : B1.length = B2.length)
+    (hval : byteVal B1 < byteVal B2) :
+    List.compareLex Ord.compare (hexSep 0 B1) (hexSep 0 B2) = Ordering.lt :=
+  order_hex 0 B1 B2 hlen hval
+
+theorem hexSep_fmt (a1 a2 a3 a4 b1 b2 c1 c2 d1 d2 e1 e2 e3 e4 e5 e6 : UInt8) :
+    hexSep 0 [a1, a2, a3, a4, b1, b2, c1, c2, d1, d2, e1, e2, e3, e4, e5, e6]
+      = (RT.pb a1 ++ (RT.pb a2 ++ (RT.pb a3 ++ RT.pb a4))) ++ [45] ++ (RT.pb b1 ++ RT.pb b2) ++ [45]
+        ++ (RT.pb c1 ++ RT.pb c2) ++ [45] ++ (RT.pb d1 ++ RT.pb d2) ++ [45]
+        ++ (RT.pb e1 ++ (RT.pb e2 ++ (RT.pb e3 ++ (RT.pb e4 ++ (RT.pb e5 ++ RT.pb e6))))) := by
+  simp [hexSep, pb_eq, List.append_assoc, List.cons_append, List.nil_append]
+
+end Elixir.AshStrangler.UuidV8.O
