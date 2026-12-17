@@ -138,8 +138,15 @@ jobs:
       # probe step pinned it (worker Thread 3 in getLine, Thread 4 in _IO_flush_all).
       # This patch removes the watchdog; it is the candidate upstream fix, carried
       # here until josevalim/lynx takes it. Apply before anything compiles the dep.
+      # The cached `deps/` already carries the patch after the first run, so applying it
+      # again would abort the job ("Reversed (or previously applied) patch detected").
       - name: Apply the runner watchdog fix
-        run: patch -p1 --fuzz=3 < patches/lynx-worker-no-stdin-watchdog.patch
+        run: |
+          if grep -q "No stdin watchdog" deps/lynx/Lean/Lynx/Runner/Command.lean; then
+            echo "watchdog fix already applied"
+          else
+            patch -p1 --fuzz=3 < patches/lynx-worker-no-stdin-watchdog.patch
+          fi
       - run: mix deps.compile
       - run: grep -c "No stdin watchdog" deps/lynx/Lean/Lynx/Runner/Command.lean
       # A diagnostic run answers why the laws job hangs here and nowhere else: every law
