@@ -7,6 +7,7 @@ public import Lynx
 public import Elixir.Base
 public import Elixir.AshStrangler.UuidV8
 public import Erlang.program
+public import Lynx.Term.Compare
 public import DecodeBits
 public import RoundTrip
 public import Widths
@@ -238,6 +239,46 @@ theorem bitsVal_lt_bound (l : List Bool) : bitsVal l < 2 ^ l.length := by
       Nat.mul_le_mul hb (Nat.le_refl _)
     omega
 
+/-- Big-endian bit lists of equal length order exactly as their values. -/
+theorem compareLex_bits (l1 l2 : List Bool) (hlen : l1.length = l2.length) :
+    (List.compareLex Ord.compare l1 l2 = .lt ↔ bitsVal l1 < bitsVal l2) := by
+  induction l1 generalizing l2 with
+  | nil =>
+    cases l2 with
+    | nil => simp [List.compareLex, bitsVal]
+    | cons b r => simp [List.length_cons] at hlen
+  | cons b1 r1 ih =>
+    cases l2 with
+    | nil => simp [List.length_cons] at hlen
+    | cons b2 r2 =>
+      have hlen' : r1.length = r2.length := by simp only [List.length_cons] at hlen; omega
+      rw [List.compareLex_cons_cons, bitsVal_cons, bitsVal_cons]
+      have hb1 : bitsVal r1 < 2 ^ r1.length := bitsVal_lt_bound r1
+      have hb2 : bitsVal r2 < 2 ^ r2.length := bitsVal_lt_bound r2
+      rcases b1 with _ | _ <;> rcases b2 with _ | _
+      · rw [show (Ord.compare false false) = Ordering.eq from by decide,
+          Bool.toNat_false, Nat.zero_mul, Nat.zero_mul, Nat.add_zero, Nat.add_zero]
+        show List.compareLex Ord.compare r1 r2 = Ordering.lt ↔ bitsVal r1 < bitsVal r2
+        exact ih r2 hlen'
+      · rw [show (Ord.compare false true) = Ordering.lt from by decide,
+          Bool.toNat_false, Nat.zero_mul, Nat.add_zero, Bool.toNat_true, Nat.one_mul]
+        rw [← hlen'] at hb2 ⊢
+        constructor
+        · intro _; omega
+        · intro _; rfl
+      · rw [show (Ord.compare true false) = Ordering.gt from by decide,
+          Bool.toNat_true, Nat.one_mul, Bool.toNat_false, Nat.zero_mul, Nat.add_zero]
+        rw [← hlen'] at hb2 ⊢
+        constructor
+        · intro h; exact Ordering.noConfusion h
+        · intro h; omega
+      · rw [show (Ord.compare true true) = Ordering.eq from by decide,
+          Bool.toNat_true, Nat.one_mul, Nat.one_mul]
+        rw [← hlen'] at hb2 ⊢
+        rw [show ((Ordering.eq : Ordering).then (List.compareLex Ord.compare r1 r2))
+            = List.compareLex Ord.compare r1 r2 from rfl, ih r2 hlen']
+        constructor <;> intro _ <;> omega
+
 theorem bitsVal_ofBoolListBE (l : List Bool) :
     bitsVal l = (BitVec.ofBoolListBE l).toNat := by
   induction l with
@@ -449,5 +490,66 @@ theorem hexSep_fmt (a1 a2 a3 a4 b1 b2 c1 c2 d1 d2 e1 e2 e3 e4 e5 e6 : UInt8) :
         ++ (RT.pb c1 ++ RT.pb c2) ++ [45] ++ (RT.pb d1 ++ RT.pb d2) ++ [45]
         ++ (RT.pb e1 ++ (RT.pb e2 ++ (RT.pb e3 ++ (RT.pb e4 ++ (RT.pb e5 ++ RT.pb e6))))) := by
   simp [hexSep, pb_eq, List.append_assoc, List.cons_append, List.nil_append]
+
+/-! ## Term-level bridge: `</2` on the encoded terms follows the value order -/
+
+theorem bitsVal_append (l1 l2 : List Bool) :
+    bitsVal (l1 ++ l2) = bitsVal l1 * 2 ^ l2.length + bitsVal l2 := by
+  show List.foldl (fun acc b => acc * 2 + b.toNat) 0 (l1 ++ l2)
+      = bitsVal l1 * 2 ^ l2.length + bitsVal l2
+  rw [List.foldl_append, bitsVal_from]
+  rfl
+
+theorem pow_two_8 (n : Nat) : 2 ^ (8 * n) = 256 ^ n := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    rw [Nat.mul_succ, Nat.pow_add, ih, show ((2 : Nat) ^ 8) = 256 from by decide,
+      Nat.pow_succ]
+
+theorem length_flatMap_byteBits (B : List UInt8) :
+    (B.flatMap byteBits).length = 8 * B.length := by
+  induction B with
+  | nil => simp [byteBits]
+  | cons b r ih => simp [List.flatMap_cons, byteBits, List.length_flatMap, ih, Nat.mul_add]
+
+theorem bitsVal_flatMap_byteBits (B : List UInt8) :
+    bitsVal (B.flatMap byteBits) = byteVal B := by
+  induction B with
+  | nil => simp [bitsVal, byteVal]
+  | cons b r ih =>
+    rw [List.flatMap_cons, bitsVal_append, bitsVal_byteBits, ih, byteVal_cons,
+      length_flatMap_byteBits, ← pow_two_8, Nat.add_comm]
+
+theorem toBits_flatMap (B : List UInt8) :
+    toBits (⟨B.toArray⟩ : ByteArray) 0 = B.flatMap byteBits := by
+  induction B with
+  | nil => simp [toBits, byteBits, bitSize]
+  | cons b r ih =>
+    rw [List.toArray_cons,
+      show ((⟨#[b] ++ r.toArray⟩ : ByteArray) = (⟨r.toArray⟩ : ByteArray).push b) from rfl,
+      toBits_push, List.flatMap_cons, ih]
+
+theorem compareLex_bits_lt_of_byteVal_lt (B1 B2 : List UInt8)
+    (hlen : B1.length = B2.length) (hval : byteVal B1 < byteVal B2) :
+    List.compareLex Ord.compare (toBits (⟨B1.toArray⟩ : ByteArray) 0) (toBits (⟨B2.toArray⟩ : ByteArray) 0) = Ordering.lt := by
+  rw [toBits_flatMap, toBits_flatMap,
+    compareLex_bits (B1.flatMap byteBits) (B2.flatMap byteBits)
+      (by simp [byteBits, List.length_map, List.length_flat_map, hlen, Nat.mul_comm]),
+    bitsVal_flatMap_byteBits, bitsVal_flatMap_byteBits]
+  exact hval
+
+theorem compare_bin_bits (B1 B2 : List UInt8) :
+    Term.compare (Term.fuel (bin B1) (bin B2)) (bin B1) (bin B2)
+      = List.compareLex Ord.compare (toBits (⟨B1.toArray⟩ : ByteArray) 0) (toBits (⟨B2.toArray⟩ : ByteArray) 0) := by
+  rw [compare_step (bin B1) (bin B2)]
+  simp only [compareStep]
+
+theorem term_lt_of_byteVal_lt (B1 B2 : List UInt8) (hlen : B1.length = B2.length)
+    (hval : byteVal B1 < byteVal B2) :
+    Erlang.erlang.«</2» (bin B1) (bin B2) = .ok Term.true := by
+  simp only [Erlang.erlang.«</2»]
+  rw [compare_bin_bits, compareLex_bits_lt_of_byteVal_lt B1 B2 hlen hval]
+  rfl
 
 end Elixir.AshStrangler.UuidV8.O
