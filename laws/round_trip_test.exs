@@ -21,7 +21,7 @@ defmodule AshStrangler.Laws.RoundTripTest do
   the decoder starts from.
 
   Other widths and several parts are in `round_trip_widths_test.exs`. Not proven, and therefore
-  not claimed: round-trip with nil parts (nil-output propagation is covered in nil_parts_test.exs), a quantified estate or tag at other widths (`round_trip_header_test.exs` proves one at `[32]`), upper-case hex on input, and order
+  not claimed: round-trip with nil parts (nil-output propagation is covered in nil_parts_test.exs), upper-case hex on input, and order
   preservation beyond the one instance in `round_trip_widths_test.exs` (`order_32`).
 
   What is only measured: the SQL printer, and the string round trip over generated inputs of
