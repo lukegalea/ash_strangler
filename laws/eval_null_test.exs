@@ -1,0 +1,318 @@
+# SPDX-FileCopyrightText: 2026 Luke Galea
+#
+# SPDX-License-Identifier: MIT
+
+defmodule AshStrangler.Laws.EvalNullTest do
+  @moduledoc """
+  What is proven: the three-valued NULL logic of `AshStrangler.Eval.forward/3`, for the
+  expression forms below. Each law builds a lens whose forward expression is the operator over
+  quantified operands (a literal or a variable: no row is read) and calls
+  `Eval.forward(lens, %{}, now: 0)`. The expected value is the SQL definition written out in
+  `ensures:`, not a copy of the evaluator's `and3`/`or3`.
+
+    * `and_three_valued`, `or_three_valued`: for every `a`, `b` in `{true, false, nil}`, the
+      nine `and` rows and the nine `or` rows. `and` is `false` if either side is `false`, `true`
+      if both are `true`, else `nil`; `or` is the dual.
+    * `not_three_valued`: the three `not` rows.
+    * `comparison_null`: `>`, `>=`, `<`, `<=` with a `nil` operand on either side give `nil`, for
+      every integer on the other side.
+    * `equality_null_operand`: `==` and `!=` with a computed NULL operand (an expression that
+      evaluates to `nil`, not the literal `nil`) give `nil`, on either side.
+    * `equality_literal_nil`: `x == nil` and `x != nil` with the literal `nil` are `IS NULL` and
+      `IS NOT NULL`, two-valued: `is_nil(x)` and its negation, never `nil`. This is Ash's meaning
+      of `== nil`; it is why `equality_null_operand` needs a computed NULL.
+    * `case_null_takes_else`: `if` takes its `else` branch unless the condition is `true`, so a
+      `nil` condition takes `else`, for every integer pair of branches.
+    * `in_three_valued`: `x in [v1, v2]` is `nil` when `x` is `nil`, `true` when `x` equals an
+      element, `nil` when it equals none and an element is `nil`, else `false`.
+    * `null_coalesce`: `l || r` is `r` when `l` is `nil`, else `l`.
+
+  The proofs go through `postlude_eval_null/EvalNull.lean`: `forward/3` reduces to `eval/2` on
+  the lens's expression, and `eval/2` is unfolded one dispatcher level per call over concrete
+  truth values or symbolic integers. The scalar operands of the last four laws range over the
+  integers and `nil`.
+
+  The group needs about thirty cutoffs. Each names a path these expressions never take, and the
+  proof would not close if one were reached: dates, decimals, Ash casts and the key kinds
+  (`Eval` handles them in other clauses), `String` and `Regex`, `IO` and `System`, the
+  exception modules, `Enum.at` and `Enum.slice`, and the evaluator's own `Unsupported` raise.
+  `Map` and `Keyword` are not cut: the context and the keyword options go through them.
+
+  Not proven, and therefore not claimed: `put/3`; arithmetic and string `<>` with NULL;
+  `strangler_case` with a NULL subject; the `touch` and `hold` prior-row cases; reading a row
+  (a `Ref`), forbidden fields, and every operand other than an integer or `nil`. That the
+  evaluator's NULL meaning equals PostgreSQL's is not proven either.
+
+  What is only measured: the property test that compares this evaluator with PostgreSQL on the
+  SQL the printer renders (`eval_test.exs`), and `mix ash_strangler.check`, against a real
+  Postgres.
+  """
+
+  use ExUnit.Case, async: false
+  use Lynx.Case
+
+  @tag timeout: :infinity
+
+  alias AshStrangler.Eval
+
+  laws "eval null",
+    options: [maxHeartbeats: 8_000_000, maxRecDepth: 200_000] do
+    cutoff_impls(Enumerable, except: [List])
+    cutoff &Elixir.Kernel.inspect/1
+    cutoff &Elixir.Kernel.inspect/2
+    cutoff &Elixir.Kernel.struct!/2
+    cutoff Elixir.String.Chars
+    cutoff Elixir.Inspect
+    cutoff Elixir.ArgumentError
+    cutoff Elixir.Range
+    cutoff Elixir.IO
+    cutoff Elixir.System
+    cutoff Elixir.DateTime
+    cutoff Elixir.NaiveDateTime
+    cutoff Elixir.Date
+    cutoff Elixir.Decimal
+    cutoff Elixir.Ash.Type
+    cutoff Elixir.Ash.CiString
+    cutoff AshStrangler.KeyKinds
+    cutoff Elixir.Calendar
+    cutoff Elixir.Float
+    cutoff Elixir.Integer
+    cutoff &Elixir.Enum.at/2
+    cutoff &Elixir.Enum.at/3
+    cutoff &Elixir.Enum.slice/2
+    cutoff &Elixir.Enum.slice/3
+    cutoff &Elixir.Enum.take_every/2
+    cutoff Elixir.Regex
+    cutoff Elixir.String
+    cutoff Elixir.Kernel.Utils
+    cutoff &:erlang.nif_error/1
+    cutoff AshStrangler.Eval.Unsupported
+    cutoff Elixir.Enum.EmptyError
+    cutoff Elixir.Enum.OutOfBoundsError
+    cutoff Elixir.KeyError
+    cutoff Elixir.ArithmeticError
+    cutoff Elixir.FunctionClauseError
+    cutoff Elixir.MatchError
+    cutoff Elixir.CaseClauseError
+    cutoff Elixir.UndefinedFunctionError
+    cutoff Elixir.RuntimeError
+    cutoff Elixir.BadMapError
+    cutoff Elixir.Protocol.UndefinedError
+    cutoff Elixir.WithClauseError
+    cutoff Elixir.BadFunctionError
+    cutoff Elixir.BadArityError
+    cutoff Elixir.Kernel.TypespecError
+    cutoff Elixir.ErlangError
+
+    postlude(["postlude_eval_null"])
+
+    law(and_three_valued(a, b),
+      requires: (a == true or a == false or a == nil) and (b == true or b == false or b == nil),
+      ensures: Eval.forward(%AshStrangler.Lens{forward: %Ash.Query.BooleanExpression{op: :and, left: a, right: b}, sources: []}, %{}, now: 0) ==
+          cond do
+            a == false or b == false -> false
+            a == true and b == true -> true
+            true -> nil
+          end,
+      proof: ~LEAN"""
+      exact ⟨3, fun depth hd => by
+        obtain ⟨d, rfl⟩ : ∃ d, depth = d + 3 := ⟨depth - 3, by omega⟩
+        rw [«and_three_valued:requires/2»] at requires
+        obtain ⟨ra, rb⟩ := Elixir.AshStrangler.EvalNull.andAlso_true _ _ requires
+        obtain ⟨sa, rfl, hsa⟩ := Elixir.AshStrangler.EvalNull.tri_of _ ra
+        obtain ⟨sb, rfl, hsb⟩ := Elixir.AshStrangler.EvalNull.tri_of _ rb
+        have core := Elixir.AshStrangler.EvalNull.and_core d sa sb hsa hsb
+        simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at core
+        rcases hsa with rfl | rfl | rfl <;> rcases hsb with rfl | rfl | rfl <;>
+          simp [«and_three_valued:ensures/2», core, Elixir.AshStrangler.EvalNull.and3S, Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+        ⟩
+      """
+    )
+
+    law(or_three_valued(a, b),
+      requires: (a == true or a == false or a == nil) and (b == true or b == false or b == nil),
+      ensures: Eval.forward(%AshStrangler.Lens{forward: %Ash.Query.BooleanExpression{op: :or, left: a, right: b}, sources: []}, %{}, now: 0) ==
+          cond do
+            a == true or b == true -> true
+            a == false and b == false -> false
+            true -> nil
+          end,
+      proof: ~LEAN"""
+      exact ⟨3, fun depth hd => by
+        obtain ⟨d, rfl⟩ : ∃ d, depth = d + 3 := ⟨depth - 3, by omega⟩
+        rw [«or_three_valued:requires/2»] at requires
+        obtain ⟨ra, rb⟩ := Elixir.AshStrangler.EvalNull.andAlso_true _ _ requires
+        obtain ⟨sa, rfl, hsa⟩ := Elixir.AshStrangler.EvalNull.tri_of _ ra
+        obtain ⟨sb, rfl, hsb⟩ := Elixir.AshStrangler.EvalNull.tri_of _ rb
+        have core := Elixir.AshStrangler.EvalNull.or_core d sa sb hsa hsb
+        simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at core
+        rcases hsa with rfl | rfl | rfl <;> rcases hsb with rfl | rfl | rfl <;>
+          simp [«or_three_valued:ensures/2», core, Elixir.AshStrangler.EvalNull.or3S, Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+        ⟩
+      """
+    )
+
+    law(not_three_valued(a),
+      requires: (a == true or a == false or a == nil),
+      ensures: Eval.forward(%AshStrangler.Lens{forward: %Ash.Query.Not{expression: a}, sources: []}, %{}, now: 0) ==
+          cond do
+            a == true -> false
+            a == false -> true
+            true -> nil
+          end,
+      proof: ~LEAN"""
+      exact ⟨2, fun depth hd => by
+        obtain ⟨d, rfl⟩ : ∃ d, depth = d + 2 := ⟨depth - 2, by omega⟩
+        rw [«not_three_valued:requires/1»] at requires
+        obtain ⟨sa, rfl, hsa⟩ := Elixir.AshStrangler.EvalNull.tri_of _ requires
+        have core := Elixir.AshStrangler.EvalNull.not_core d sa hsa
+        simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at core
+        rcases hsa with rfl | rfl | rfl <;>
+          simp [«not_three_valued:ensures/1», core, Elixir.AshStrangler.EvalNull.not3S, Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+        ⟩
+      """
+    )
+
+    law(comparison_null(op, x),
+      requires: (op == :> or op == :>= or op == :< or op == :<=) and is_integer(x),
+      ensures: Eval.forward(%AshStrangler.Lens{forward: %Ash.Query.Call{name: op, args: [x, nil]}, sources: []}, %{}, now: 0) == nil and
+          Eval.forward(%AshStrangler.Lens{forward: %Ash.Query.Call{name: op, args: [nil, x]}, sources: []}, %{}, now: 0) == nil,
+      proof: ~LEAN"""
+      exact ⟨3, fun depth hd => by
+        obtain ⟨d, rfl⟩ : ∃ d, depth = d + 3 := ⟨depth - 3, by omega⟩
+        rw [«comparison_null:requires/2»] at requires
+        obtain ⟨r1, r2⟩ := Elixir.AshStrangler.EvalNull.andAlso_true _ _ requires
+        obtain ⟨sop, rfl, hop⟩ := Elixir.AshStrangler.EvalNull.op4_of _ r1
+        obtain ⟨n, rfl⟩ := Elixir.AshStrangler.EvalNull.isint_of _ r2
+        obtain ⟨c1, c2⟩ := Elixir.AshStrangler.EvalNull.cmp_null_core d sop hop n
+        simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at c1 c2
+        simp [«comparison_null:ensures/2», c1, c2, Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+        ⟩
+      """
+    )
+
+    law(equality_null_operand(op, x),
+      requires: (op == :== or op == :!=) and is_integer(x),
+      ensures: Eval.forward(%AshStrangler.Lens{forward: %Ash.Query.Call{name: op, args: [x, %Ash.Query.Call{name: :||, args: [nil, nil]}]}, sources: []}, %{}, now: 0) == nil and
+          Eval.forward(%AshStrangler.Lens{forward: %Ash.Query.Call{name: op, args: [%Ash.Query.Call{name: :||, args: [nil, nil]}, x]}, sources: []}, %{}, now: 0) == nil,
+      proof: ~LEAN"""
+      exact ⟨4, fun depth hd => by
+        obtain ⟨d, rfl⟩ : ∃ d, depth = d + 4 := ⟨depth - 4, by omega⟩
+        rw [«equality_null_operand:requires/2»] at requires
+        obtain ⟨r1, r2⟩ := Elixir.AshStrangler.EvalNull.andAlso_true _ _ requires
+        obtain ⟨sop, rfl, hop⟩ := Elixir.AshStrangler.EvalNull.op2_of _ r1
+        obtain ⟨n, rfl⟩ := Elixir.AshStrangler.EvalNull.isint_of _ r2
+        obtain ⟨c1, c2⟩ := Elixir.AshStrangler.EvalNull.eq_null_core d sop hop n
+        simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at c1 c2
+        simp [«equality_null_operand:ensures/2», c1, c2, Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+        ⟩
+      """
+    )
+
+    law(equality_literal_nil(x),
+      requires: is_integer(x) or x == nil,
+      ensures: Eval.forward(%AshStrangler.Lens{forward: %Ash.Query.Call{name: :==, args: [x, nil]}, sources: []}, %{}, now: 0) == is_nil(x) and
+          Eval.forward(%AshStrangler.Lens{forward: %Ash.Query.Call{name: :!=, args: [x, nil]}, sources: []}, %{}, now: 0) == not is_nil(x),
+      proof: ~LEAN"""
+      exact ⟨3, fun depth hd => by
+        obtain ⟨d, rfl⟩ : ∃ d, depth = d + 3 := ⟨depth - 3, by omega⟩
+        rw [«equality_literal_nil:requires/1»] at requires
+        rcases Elixir.AshStrangler.EvalNull.intnil_of _ requires with ⟨n, rfl⟩ | rfl
+        · obtain ⟨c1, c2⟩ := Elixir.AshStrangler.EvalNull.eq_lit_nil_int d n
+          simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at c1 c2
+          simp [«equality_literal_nil:ensures/1», c1, c2, Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+        · obtain ⟨c1, c2⟩ := Elixir.AshStrangler.EvalNull.eq_lit_nil_nil d
+          simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at c1 c2
+          simp [«equality_literal_nil:ensures/1», c1, c2, Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+        ⟩
+      """
+    )
+
+    law(case_null_takes_else(c, d, e),
+      requires: (c == true or c == false or c == nil) and is_integer(d) and is_integer(e),
+      ensures: Eval.forward(%AshStrangler.Lens{forward: %Ash.Query.Call{name: :if, args: [c, [do: d, else: e]]}, sources: []}, %{}, now: 0) ==
+          cond do
+            c == true -> d
+            true -> e
+          end,
+      proof: ~LEAN"""
+      exact ⟨4, fun depth hd => by
+        obtain ⟨d, rfl⟩ : ∃ d, depth = d + 4 := ⟨depth - 4, by omega⟩
+        rw [«case_null_takes_else:requires/3»] at requires
+        obtain ⟨r12, r3⟩ := Elixir.AshStrangler.EvalNull.andAlso_true _ _ requires
+        obtain ⟨r1, r2⟩ := Elixir.AshStrangler.EvalNull.andAlso_true _ _ r12
+        obtain ⟨sc, rfl, hsc⟩ := Elixir.AshStrangler.EvalNull.tri_of _ r1
+        obtain ⟨n, rfl⟩ := Elixir.AshStrangler.EvalNull.isint_of _ r2
+        obtain ⟨m, rfl⟩ := Elixir.AshStrangler.EvalNull.isint_of _ r3
+        have core := Elixir.AshStrangler.EvalNull.if_core d sc hsc n m
+        simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at core
+        rcases hsc with rfl | rfl | rfl <;>
+          simp [«case_null_takes_else:ensures/3», core, Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+        ⟩
+      """
+    )
+
+    law(in_three_valued(x, v1, v2),
+      requires: (is_integer(x) or x == nil) and (is_integer(v1) or v1 == nil) and (is_integer(v2) or v2 == nil),
+      ensures: Eval.forward(%AshStrangler.Lens{forward: %Ash.Query.Call{name: :in, args: [x, [v1, v2]]}, sources: []}, %{}, now: 0) ==
+          cond do
+            x == nil -> nil
+            x == v1 or x == v2 -> true
+            v1 == nil or v2 == nil -> nil
+            true -> false
+          end,
+      proof: ~LEAN"""
+      exact ⟨8, fun depth hd => by
+        obtain ⟨d, rfl⟩ : ∃ d, depth = d + 8 := ⟨depth - 8, by omega⟩
+        rw [«in_three_valued:requires/3»] at requires
+        obtain ⟨r12, r3⟩ := Elixir.AshStrangler.EvalNull.andAlso_true _ _ requires
+        obtain ⟨r1, r2⟩ := Elixir.AshStrangler.EvalNull.andAlso_true _ _ r12
+        rcases Elixir.AshStrangler.EvalNull.intnil_of _ r1 with ⟨n, rfl⟩ | rfl
+        · rcases Elixir.AshStrangler.EvalNull.intnil_of _ r2 with ⟨m1, rfl⟩ | rfl <;>
+          rcases Elixir.AshStrangler.EvalNull.intnil_of _ r3 with ⟨m2, rfl⟩ | rfl
+          · have core := Elixir.AshStrangler.EvalNull.in_ii d n m1 m2
+            simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at core
+            by_cases h1 : n = m1 <;> by_cases h2 : n = m2 <;> simp_all [«in_three_valued:ensures/3», Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+          · have core := Elixir.AshStrangler.EvalNull.in_in d n m1
+            simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at core
+            by_cases h1 : n = m1 <;> simp_all [«in_three_valued:ensures/3», Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+          · have core := Elixir.AshStrangler.EvalNull.in_ni d n m2
+            simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at core
+            by_cases h1 : n = m2 <;> simp_all [«in_three_valued:ensures/3», Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+          · have core := Elixir.AshStrangler.EvalNull.in_nn d n
+            simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at core
+            simp_all [«in_three_valued:ensures/3», Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+        · have core := Elixir.AshStrangler.EvalNull.in_nil d v1 v2
+          simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at core
+          simp_all [«in_three_valued:ensures/3», Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+        ⟩
+      """
+    )
+
+    law(null_coalesce(l, r),
+      requires: (is_integer(l) or l == nil) and (is_integer(r) or r == nil),
+      ensures: Eval.forward(%AshStrangler.Lens{forward: %Ash.Query.Call{name: :||, args: [l, r]}, sources: []}, %{}, now: 0) ==
+          cond do
+            l == nil -> r
+            true -> l
+          end,
+      proof: ~LEAN"""
+      exact ⟨4, fun depth hd => by
+        obtain ⟨d, rfl⟩ : ∃ d, depth = d + 4 := ⟨depth - 4, by omega⟩
+        rw [«null_coalesce:requires/2»] at requires
+        obtain ⟨r1, r2⟩ := Elixir.AshStrangler.EvalNull.andAlso_true _ _ requires
+        have hl := Elixir.AshStrangler.EvalNull.intnil_of _ r1
+        have hr := Elixir.AshStrangler.EvalNull.intnil_of _ r2
+        rcases hl with ⟨n, rfl⟩ | rfl
+        · have core := Elixir.AshStrangler.EvalNull.coalesce_int d n _ hr
+          simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at core
+          simp [«null_coalesce:ensures/2», core, Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+        · have core := Elixir.AshStrangler.EvalNull.coalesce_nil d _ hr
+          simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at core
+          rcases hr with ⟨m, rfl⟩ | rfl <;>
+            simp [«null_coalesce:ensures/2», core, Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+        ⟩
+      """
+    )
+  end
+end
