@@ -173,4 +173,91 @@ theorem decode_bits_prefix (m : Nat) (hmlt : m < 4294967296) :
   rw [hdec] at h
   exact h
 
+
+/-- The generalized header: the estate and the kind tag are part of the
+128-bit integer. -/
+theorem decode_bits_hL_net (e t a b : Nat) (he : e ≤ 65535) (ht1 : 1 ≤ t) (ht2 : t ≤ 4095)
+    (ha : a < 1048576) (hb : b < 4096) :
+    Lynx.Term.Bitstring.integerBits ((e : Nat) : Int) 16 false ++ (Lynx.Term.Bitstring.integerBits ((t : Nat) : Int) 12 false ++ (Lynx.Term.Bitstring.integerBits ((a : Nat) : Int) 20 false ++ (Lynx.Term.Bitstring.integerBits 8 4 false ++ (Lynx.Term.Bitstring.integerBits ((b : Nat) : Int) 12 false ++ (Lynx.Term.Bitstring.integerBits 2 2 false ++ Lynx.Term.Bitstring.integerBits 0 62 false))))) =
+    Lynx.Term.Bitstring.integerBits ((e * 2 ^ 112 + t * 2 ^ 100 + a * 2 ^ 80 + 8 * 2 ^ 76 + b * 2 ^ 64 + 2 * 2 ^ 62 : Nat) : Int) 128 false := by
+  generalize hN : (e * 2 ^ 112 + t * 2 ^ 100 + a * 2 ^ 80 + 8 * 2 ^ 76 + b * 2 ^ 64 + 2 * 2 ^ 62 : Nat) = N
+  have hNd : N = e * 2 ^ 112 + t * 2 ^ 100 + a * 2 ^ 80 + 8 * 2 ^ 76 + b * 2 ^ 64 + 2 * 2 ^ 62 := hN.symm
+  rw [show (128 : Nat) = 16 + 112 from rfl, Lynx.Term.Bitstring.integerBits_add, ← Int.natCast_shiftRight]
+  congr 1
+  · exact decode_bits_hcong e _ 16 (by rw [hNd]; simp only [Nat.shiftRight_eq_div_pow, Nat.reducePow]; omega)
+  rw [show (112 : Nat) = 12 + 100 from rfl, Lynx.Term.Bitstring.integerBits_add, ← Int.natCast_shiftRight]
+  congr 1
+  · exact decode_bits_hcong t _ 12 (by rw [hNd]; simp only [Nat.shiftRight_eq_div_pow, Nat.reducePow]; omega)
+  rw [show (100 : Nat) = 20 + 80 from rfl, Lynx.Term.Bitstring.integerBits_add, ← Int.natCast_shiftRight]
+  congr 1
+  · exact decode_bits_hcong a _ 20 (by rw [hNd]; simp only [Nat.shiftRight_eq_div_pow, Nat.reducePow]; omega)
+  rw [show (80 : Nat) = 4 + 76 from rfl, Lynx.Term.Bitstring.integerBits_add, ← Int.natCast_shiftRight]
+  congr 1
+  · exact decode_bits_hcong 8 _ 4 (by rw [hNd]; simp only [Nat.shiftRight_eq_div_pow, Nat.reducePow]; omega)
+  rw [show (76 : Nat) = 12 + 64 from rfl, Lynx.Term.Bitstring.integerBits_add, ← Int.natCast_shiftRight]
+  congr 1
+  · exact decode_bits_hcong b _ 12 (by rw [hNd]; simp only [Nat.shiftRight_eq_div_pow, Nat.reducePow]; omega)
+  rw [show (64 : Nat) = 2 + 62 from rfl, Lynx.Term.Bitstring.integerBits_add, ← Int.natCast_shiftRight]
+  congr 1
+  · exact decode_bits_hcong 2 _ 2 (by rw [hNd]; simp only [Nat.shiftRight_eq_div_pow, Nat.reducePow]; omega)
+  · exact decode_bits_hcong 0 _ 62 (by rw [hNd]; simp only [Nat.reducePow]; omega)
+
+/-- `split_bits/1` reads the estate, the tag and the part's two fields out of any
+128-bit integer whose fields are theirs, and rebuilds the 94-bit payload. -/
+theorem decode_bits_split_net (e t m N : Nat)
+    (fE : (N >>> 112) % 2 ^ 16 = e) (fT : (N >>> 100) % 2 ^ 12 = t)
+    (fA : (N >>> 80) % 2 ^ 20 = m / 4096) (f4 : (N >>> 76) % 2 ^ 4 = 8)
+    (fB : (N >>> 64) % 2 ^ 12 = m % 4096) (f2 : (N >>> 62) % 2 ^ 2 = 2)
+    (fC : (N >>> 0) % 2 ^ 62 = 0) :
+    «split_bits/1» (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits (N : Int) 128 false)) =
+      Except.ok (Lynx.Term.tuple #[Lynx.Term.atom "ok", Lynx.Term.tuple #[Lynx.Term.integer ((e : Nat) : Int), Lynx.Term.integer ((t : Nat) : Int), Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits ((m / 4096 : Nat) : Int) 20 false ++ (Lynx.Term.Bitstring.integerBits ((m % 4096 : Nat) : Int) 12 false ++ Lynx.Term.Bitstring.integerBits 0 62 false))]]) := by
+  have hend : Lynx.Term.Bitstring.matchEnd (Lynx.Term.Bitstring.ofBits []) = true := by simp [Lynx.Term.Bitstring.matchEnd_bits]
+  simp only [«split_bits/1»]
+  rw [decode_bits_mi1 N]
+  simp only [Lynx.Term.Bitstring.extract_some]
+  rw [decode_bits_mi2 N]
+  simp only [Lynx.Term.Bitstring.extract_some]
+  rw [decode_bits_mi3 N]
+  simp only [Lynx.Term.Bitstring.extract_some]
+  rw [decode_bits_mi4 N]
+  simp only [Lynx.Term.Bitstring.extract_some]
+  rw [decode_bits_mi5 N]
+  simp only [Lynx.Term.Bitstring.extract_some]
+  rw [decode_bits_mi6 N]
+  simp only [Lynx.Term.Bitstring.extract_some]
+  rw [decode_bits_mi7 N]
+  simp only [Lynx.Term.Bitstring.extract_some]
+  simp only [fE, fT, fA, f4, fB, f2, fC]
+  have hz : Lynx.Term.Bitstring.integerBits (N : Int) 0 false = [] := List.eq_nil_of_length_eq_zero (by simp)
+  have hs7 : Lynx.Term.Bitstring.integerSegment (Lynx.Term.integer ((0 : Nat) : Int)) (Lynx.Term.integer 62) 1 false = Except.ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits 0 62 false)) := Lynx.Term.Bitstring.integerSegment_bits 0 62
+  have hs8 : Lynx.Term.Bitstring.integerSegment (Lynx.Term.integer ((m / 4096 : Nat) : Int)) (Lynx.Term.integer 20) 1 false = Except.ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits ((m / 4096 : Nat) : Int) 20 false)) := Lynx.Term.Bitstring.integerSegment_bits _ 20
+  have hs9 : Lynx.Term.Bitstring.integerSegment (Lynx.Term.integer ((m % 4096 : Nat) : Int)) (Lynx.Term.integer 12) 1 false = Except.ok (Lynx.Term.Bitstring.ofBits (Lynx.Term.Bitstring.integerBits ((m % 4096 : Nat) : Int) 12 false)) := Lynx.Term.Bitstring.integerSegment_bits _ 12
+  have e8 : Lynx.Term.integer ((8 : Nat) : Int) = Lynx.Term.integer 8 := by simp
+  have e2 : Lynx.Term.integer ((2 : Nat) : Int) = Lynx.Term.integer 2 := by simp
+  simp only [e8, e2, hz, hend, Except.bind, ↓Lynx.Except.bindReturned, Lynx.Except.pure_eq_ok, pure_bind, reduceCtorEq, hs7, hs8, hs9, Lynx.Term.Bitstring.append_bits]
+
+/-- The seven fields of the packed integer, read back. Each shift is an exact
+division (the quotient is pinned between two linear bounds), so no tactic has to
+reason about a division of a large sum. -/
+theorem net_fields (e t m N : Nat) (he : e ≤ 65535) (ht2 : t ≤ 4095) (hm : m < 4294967296)
+    (hN : N = e * 2 ^ 112 + t * 2 ^ 100 + m / 4096 * 2 ^ 80 + 8 * 2 ^ 76 + m % 4096 * 2 ^ 64 + 2 * 2 ^ 62) :
+    ((N >>> 112) % 2 ^ 16 = e) ∧ ((N >>> 100) % 2 ^ 12 = t) ∧
+    ((N >>> 80) % 2 ^ 20 = m / 4096) ∧ ((N >>> 76) % 2 ^ 4 = 8) ∧
+    ((N >>> 64) % 2 ^ 12 = m % 4096) ∧ ((N >>> 62) % 2 ^ 2 = 2) ∧
+    ((N >>> 0) % 2 ^ 62 = 0) := by
+  have ha : m / 4096 < 1048576 := by omega
+  have hb : m % 4096 < 4096 := by omega
+  generalize m / 4096 = a at *
+  generalize m % 4096 = b at *
+  subst hN
+  simp only [Nat.shiftRight_eq_div_pow, Nat.reducePow]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [Nat.div_eq_of_lt_le (k := e) (by omega) (by omega)]; omega
+  · rw [Nat.div_eq_of_lt_le (k := e * 4096 + t) (by omega) (by omega)]; omega
+  · rw [Nat.div_eq_of_lt_le (k := e * 4294967296 + t * 1048576 + a) (by omega) (by omega)]; omega
+  · rw [Nat.div_eq_of_lt_le (k := e * 68719476736 + t * 16777216 + a * 16 + 8) (by omega) (by omega)]; omega
+  · rw [Nat.div_eq_of_lt_le (k := e * 281474976710656 + t * 68719476736 + a * 65536 + 32768 + b) (by omega) (by omega)]; omega
+  · rw [Nat.div_eq_of_lt_le (k := e * 1125899906842624 + t * 274877906944 + a * 262144 + 131072 + b * 4 + 2) (by omega) (by omega)]; omega
+  · omega
+
 end Elixir.AshStrangler.UuidV8
