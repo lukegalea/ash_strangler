@@ -30,7 +30,7 @@ defmodule AshStrangler.Laws.RoundTripWidthsTest do
 
   Not proven, and therefore not claimed: order for widths other than 32, several parts, nil
   parts or a quantified estate or tag; width lists outside the six named (the postlude covers
-  them, no law says so), round-trip with nil parts (nil-output propagation is covered in nil_parts_test.exs), a quantified estate or tag at these widths (`round_trip_header_test.exs` proves one at `[32]`), upper-case hex on input, and
+  them, no law says so), round-trip with nil parts (nil-output propagation is covered in nil_parts_test.exs), upper-case hex on input, and
   order preservation beyond `order_32`.
 
   What is only measured: the SQL printer, and the string round trip over generated inputs of

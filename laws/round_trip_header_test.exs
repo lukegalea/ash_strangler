@@ -5,25 +5,28 @@
 defmodule AshStrangler.Laws.RoundTripHeaderTest do
   @moduledoc """
   What is proven: the whole text round trip with a quantified estate and kind tag. For every
-  integer `e` in 0..0xFFFF, every integer `t` in 1..0xFFF and every integer `part` in the
-  signed 32-bit range, `decode/4` of `encode/4` of `[part]` with estate `e`, kind tag `t` and
-  widths `[32]` is `{:ok, [part]}`. The ranges are exactly the guards of `check_header!/3`,
-  so the law covers every header the encoder accepts at this width.
+  integer `e` in 0..0xFFFF, every integer `t` in 1..0xFFF and every integer part in the signed
+  range of its width, `decode/4` of `encode/4` with estate `e`, kind tag `t` is `{:ok, parts}`,
+  for each of these width lists: `[16]`, `[32]` (`round_trip_estate_tag`), `[64]`, `[32, 32]`,
+  `[16, 64]`, `[16, 32, 16]` and `[16, 16, 16, 16, 16]`. The ranges are exactly the guards of
+  `check_header!/3`, so each law covers every header the encoder accepts at its widths.
 
   This is a quantified law: all three of `e`, `t` and `part` are parameters with ranges in
-  `requires:`, not literals. `round_trip_test.exs` proves the same statement for estate 0 and
-  tag 1.
+  `requires:`, not literals. `round_trip_test.exs` and `round_trip_widths_test.exs` prove the
+  same statements for estate 0 and tag 1.
 
   The proof leans on the same postludes as the other round-trip laws. The decoder half
   (`postlude_decode_bits/DecodeBits.lean`) reads the estate and tag out of the 128-bit integer
   for any values; the text half (`postlude_round_trip/RoundTrip.lean`) builds the integer with
   all three values in it and carries it through `format/1` and the hex parser unchanged. The
   header fields are independent of the part's fields, so the payload half of the proof does
-  not change.
+  not change. For the other width lists, `postlude_widths/Widths.lean` carries `_net` copies of
+  its generic theorems (`rt_ens_net` and what it uses) with `e` and `t` as variables; each law
+  below states one list, since the law language has no way to name "every list of widths".
 
-  Not proven, and therefore not claimed: widths other than `[32]` with a quantified header
-  (`round_trip_widths_test.exs` covers the other widths at estate 0 and tag 1), nil parts
-  (nil_parts_test.exs), upper-case hex on input, and decode-side order.
+  Not proven, and therefore not claimed: width lists outside the seven named (the postlude
+  covers every list of 16, 32 and 64 with a sum of at most 94, no law says so), nil parts
+  (nil_parts_test.exs), upper-case hex on input, and order for a quantified header.
 
   What is only measured: the SQL printer, and the string round trip over generated inputs of
   every width, in `uuid_v8_test.exs`, against a real Postgres.
@@ -103,6 +106,236 @@ defmodule AshStrangler.Laws.RoundTripHeaderTest do
         have hz0 : Lynx.Term.Bitstring.integerBits 0 0 false = [] := List.eq_nil_of_length_eq_zero (by simp)
         have hend2 : Lynx.Term.Bitstring.matchEnd (Lynx.Term.bitstring (Lynx.Term.Bitstring.pack []) 0 (Lynx.Term.Bitstring.pack_valid [])) = true := by exact hend
         simp (config := {decide := true}) [hpost, hX, hf, hz0, hend2, Int.natCast_add, Lynx.Term.Bitstring.ofBits, Lynx.Term.Bitstring.pack_bitSize, Lynx.Term.Bitstring.pack_size, Lynx.Term.Bitstring.bitSize, Nat.mod_one, Erlang.erlang.«bit_size/1»]
+        ⟩
+      """
+    )
+
+    law(round_trip_estate_tag_16(e, t, part),
+      requires:
+        is_integer(e) and e >= 0 and e <= 65_535 and
+          is_integer(t) and t >= 1 and t <= 4_095 and
+          is_integer(part) and part >= -32_768 and part <= 32_767,
+      ensures:
+        UuidV8.decode(e, t, [16], UuidV8.encode(e, t, [16], [part])) == {:ok, [part]},
+      proof: ~LEAN"""
+      exact ⟨0, fun depth _ => by
+        rw [«round_trip_estate_tag_16:requires/3»] at requires
+        simp only [Elixir.AshStrangler.UuidV8.W.andAlso_iff, and_assoc] at requires
+        obtain ⟨a1, b1, c1, a2, b2, c2, a3, b3, c3⟩ := requires
+        obtain ⟨e0, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a1
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b1
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c1
+        obtain ⟨t0, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a2
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b2
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c2
+        obtain ⟨n1, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a3
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b3
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c3
+        obtain ⟨en, hen⟩ : ∃ en : Nat, e0 = (en : Int) := ⟨e0.toNat, by omega⟩
+        obtain ⟨tn, htn⟩ : ∃ tn : Nat, t0 = (tn : Int) := ⟨t0.toNat, by omega⟩
+        subst hen htn
+        have he : en ≤ 65535 := by omega
+        have ht1 : 1 ≤ tn := by omega
+        have ht2 : tn ≤ 4095 := by omega
+        simp only [«round_trip_estate_tag_16:ensures/3», Lynx.apply_eq]
+        exact Elixir.AshStrangler.UuidV8.W.rt_ens_net depth en tn he ht1 ht2 (16, (n1 + 32768).toNat) [] (by simp [Elixir.AshStrangler.UuidV8.W.Fit] <;> omega) (by simp) _ _ rfl (by simp [Elixir.AshStrangler.UuidV8.W.pT] <;> omega)
+        ⟩
+      """
+    )
+
+    law(round_trip_estate_tag_64(e, t, part),
+      requires:
+        is_integer(e) and e >= 0 and e <= 65_535 and
+          is_integer(t) and t >= 1 and t <= 4_095 and
+          is_integer(part) and part >= -9_223_372_036_854_775_808 and part <= 9_223_372_036_854_775_807,
+      ensures:
+        UuidV8.decode(e, t, [64], UuidV8.encode(e, t, [64], [part])) == {:ok, [part]},
+      proof: ~LEAN"""
+      exact ⟨0, fun depth _ => by
+        rw [«round_trip_estate_tag_64:requires/3»] at requires
+        simp only [Elixir.AshStrangler.UuidV8.W.andAlso_iff, and_assoc] at requires
+        obtain ⟨a1, b1, c1, a2, b2, c2, a3, b3, c3⟩ := requires
+        obtain ⟨e0, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a1
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b1
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c1
+        obtain ⟨t0, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a2
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b2
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c2
+        obtain ⟨n1, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a3
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b3
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c3
+        obtain ⟨en, hen⟩ : ∃ en : Nat, e0 = (en : Int) := ⟨e0.toNat, by omega⟩
+        obtain ⟨tn, htn⟩ : ∃ tn : Nat, t0 = (tn : Int) := ⟨t0.toNat, by omega⟩
+        subst hen htn
+        have he : en ≤ 65535 := by omega
+        have ht1 : 1 ≤ tn := by omega
+        have ht2 : tn ≤ 4095 := by omega
+        simp only [«round_trip_estate_tag_64:ensures/3», Lynx.apply_eq]
+        exact Elixir.AshStrangler.UuidV8.W.rt_ens_net depth en tn he ht1 ht2 (64, (n1 + 9223372036854775808).toNat) [] (by simp [Elixir.AshStrangler.UuidV8.W.Fit] <;> omega) (by simp) _ _ rfl (by simp [Elixir.AshStrangler.UuidV8.W.pT] <;> omega)
+        ⟩
+      """
+    )
+
+    law(round_trip_estate_tag_32_32(e, t, p1, p2),
+      requires:
+        is_integer(e) and e >= 0 and e <= 65_535 and
+          is_integer(t) and t >= 1 and t <= 4_095 and
+          is_integer(p1) and p1 >= -2_147_483_648 and p1 <= 2_147_483_647 and
+          is_integer(p2) and p2 >= -2_147_483_648 and p2 <= 2_147_483_647,
+      ensures:
+        UuidV8.decode(e, t, [32, 32], UuidV8.encode(e, t, [32, 32], [p1, p2])) == {:ok, [p1, p2]},
+      proof: ~LEAN"""
+      exact ⟨0, fun depth _ => by
+        rw [«round_trip_estate_tag_32_32:requires/4»] at requires
+        simp only [Elixir.AshStrangler.UuidV8.W.andAlso_iff, and_assoc] at requires
+        obtain ⟨a1, b1, c1, a2, b2, c2, a3, b3, c3, a4, b4, c4⟩ := requires
+        obtain ⟨e0, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a1
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b1
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c1
+        obtain ⟨t0, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a2
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b2
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c2
+        obtain ⟨n1, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a3
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b3
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c3
+        obtain ⟨n2, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a4
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b4
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c4
+        obtain ⟨en, hen⟩ : ∃ en : Nat, e0 = (en : Int) := ⟨e0.toNat, by omega⟩
+        obtain ⟨tn, htn⟩ : ∃ tn : Nat, t0 = (tn : Int) := ⟨t0.toNat, by omega⟩
+        subst hen htn
+        have he : en ≤ 65535 := by omega
+        have ht1 : 1 ≤ tn := by omega
+        have ht2 : tn ≤ 4095 := by omega
+        simp only [«round_trip_estate_tag_32_32:ensures/4», Lynx.apply_eq]
+        exact Elixir.AshStrangler.UuidV8.W.rt_ens_net depth en tn he ht1 ht2 (32, (n1 + 2147483648).toNat) [(32, (n2 + 2147483648).toNat)] (by simp [Elixir.AshStrangler.UuidV8.W.Fit] <;> omega) (by simp) _ _ rfl (by simp [Elixir.AshStrangler.UuidV8.W.pT] <;> omega)
+        ⟩
+      """
+    )
+
+    law(round_trip_estate_tag_16_64(e, t, p1, p2),
+      requires:
+        is_integer(e) and e >= 0 and e <= 65_535 and
+          is_integer(t) and t >= 1 and t <= 4_095 and
+          is_integer(p1) and p1 >= -32_768 and p1 <= 32_767 and
+          is_integer(p2) and p2 >= -9_223_372_036_854_775_808 and p2 <= 9_223_372_036_854_775_807,
+      ensures:
+        UuidV8.decode(e, t, [16, 64], UuidV8.encode(e, t, [16, 64], [p1, p2])) == {:ok, [p1, p2]},
+      proof: ~LEAN"""
+      exact ⟨0, fun depth _ => by
+        rw [«round_trip_estate_tag_16_64:requires/4»] at requires
+        simp only [Elixir.AshStrangler.UuidV8.W.andAlso_iff, and_assoc] at requires
+        obtain ⟨a1, b1, c1, a2, b2, c2, a3, b3, c3, a4, b4, c4⟩ := requires
+        obtain ⟨e0, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a1
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b1
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c1
+        obtain ⟨t0, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a2
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b2
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c2
+        obtain ⟨n1, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a3
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b3
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c3
+        obtain ⟨n2, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a4
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b4
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c4
+        obtain ⟨en, hen⟩ : ∃ en : Nat, e0 = (en : Int) := ⟨e0.toNat, by omega⟩
+        obtain ⟨tn, htn⟩ : ∃ tn : Nat, t0 = (tn : Int) := ⟨t0.toNat, by omega⟩
+        subst hen htn
+        have he : en ≤ 65535 := by omega
+        have ht1 : 1 ≤ tn := by omega
+        have ht2 : tn ≤ 4095 := by omega
+        simp only [«round_trip_estate_tag_16_64:ensures/4», Lynx.apply_eq]
+        exact Elixir.AshStrangler.UuidV8.W.rt_ens_net depth en tn he ht1 ht2 (16, (n1 + 32768).toNat) [(64, (n2 + 9223372036854775808).toNat)] (by simp [Elixir.AshStrangler.UuidV8.W.Fit] <;> omega) (by simp) _ _ rfl (by simp [Elixir.AshStrangler.UuidV8.W.pT] <;> omega)
+        ⟩
+      """
+    )
+
+    law(round_trip_estate_tag_16_32_16(e, t, p1, p2, p3),
+      requires:
+        is_integer(e) and e >= 0 and e <= 65_535 and
+          is_integer(t) and t >= 1 and t <= 4_095 and
+          is_integer(p1) and p1 >= -32_768 and p1 <= 32_767 and
+          is_integer(p2) and p2 >= -2_147_483_648 and p2 <= 2_147_483_647 and
+          is_integer(p3) and p3 >= -32_768 and p3 <= 32_767,
+      ensures:
+        UuidV8.decode(e, t, [16, 32, 16], UuidV8.encode(e, t, [16, 32, 16], [p1, p2, p3])) == {:ok, [p1, p2, p3]},
+      proof: ~LEAN"""
+      exact ⟨0, fun depth _ => by
+        rw [«round_trip_estate_tag_16_32_16:requires/5»] at requires
+        simp only [Elixir.AshStrangler.UuidV8.W.andAlso_iff, and_assoc] at requires
+        obtain ⟨a1, b1, c1, a2, b2, c2, a3, b3, c3, a4, b4, c4, a5, b5, c5⟩ := requires
+        obtain ⟨e0, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a1
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b1
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c1
+        obtain ⟨t0, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a2
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b2
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c2
+        obtain ⟨n1, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a3
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b3
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c3
+        obtain ⟨n2, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a4
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b4
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c4
+        obtain ⟨n3, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a5
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b5
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c5
+        obtain ⟨en, hen⟩ : ∃ en : Nat, e0 = (en : Int) := ⟨e0.toNat, by omega⟩
+        obtain ⟨tn, htn⟩ : ∃ tn : Nat, t0 = (tn : Int) := ⟨t0.toNat, by omega⟩
+        subst hen htn
+        have he : en ≤ 65535 := by omega
+        have ht1 : 1 ≤ tn := by omega
+        have ht2 : tn ≤ 4095 := by omega
+        simp only [«round_trip_estate_tag_16_32_16:ensures/5», Lynx.apply_eq]
+        exact Elixir.AshStrangler.UuidV8.W.rt_ens_net depth en tn he ht1 ht2 (16, (n1 + 32768).toNat) [(32, (n2 + 2147483648).toNat), (16, (n3 + 32768).toNat)] (by simp [Elixir.AshStrangler.UuidV8.W.Fit] <;> omega) (by simp) _ _ rfl (by simp [Elixir.AshStrangler.UuidV8.W.pT] <;> omega)
+        ⟩
+      """
+    )
+
+    law(round_trip_estate_tag_16_16_16_16_16(e, t, p1, p2, p3, p4, p5),
+      requires:
+        is_integer(e) and e >= 0 and e <= 65_535 and
+          is_integer(t) and t >= 1 and t <= 4_095 and
+          is_integer(p1) and p1 >= -32_768 and p1 <= 32_767 and
+          is_integer(p2) and p2 >= -32_768 and p2 <= 32_767 and
+          is_integer(p3) and p3 >= -32_768 and p3 <= 32_767 and
+          is_integer(p4) and p4 >= -32_768 and p4 <= 32_767 and
+          is_integer(p5) and p5 >= -32_768 and p5 <= 32_767,
+      ensures:
+        UuidV8.decode(e, t, [16, 16, 16, 16, 16], UuidV8.encode(e, t, [16, 16, 16, 16, 16], [p1, p2, p3, p4, p5])) == {:ok, [p1, p2, p3, p4, p5]},
+      proof: ~LEAN"""
+      exact ⟨0, fun depth _ => by
+        rw [«round_trip_estate_tag_16_16_16_16_16:requires/7»] at requires
+        simp only [Elixir.AshStrangler.UuidV8.W.andAlso_iff, and_assoc] at requires
+        obtain ⟨a1, b1, c1, a2, b2, c2, a3, b3, c3, a4, b4, c4, a5, b5, c5, a6, b6, c6, a7, b7, c7⟩ := requires
+        obtain ⟨e0, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a1
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b1
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c1
+        obtain ⟨t0, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a2
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b2
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c2
+        obtain ⟨n1, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a3
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b3
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c3
+        obtain ⟨n2, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a4
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b4
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c4
+        obtain ⟨n3, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a5
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b5
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c5
+        obtain ⟨n4, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a6
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b6
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c6
+        obtain ⟨n5, rfl⟩ := (Elixir.AshStrangler.UuidV8.W.isint_iff _).mp a7
+        rw [Elixir.AshStrangler.UuidV8.W.ge_iff] at b7
+        rw [Elixir.AshStrangler.UuidV8.W.le_iff] at c7
+        obtain ⟨en, hen⟩ : ∃ en : Nat, e0 = (en : Int) := ⟨e0.toNat, by omega⟩
+        obtain ⟨tn, htn⟩ : ∃ tn : Nat, t0 = (tn : Int) := ⟨t0.toNat, by omega⟩
+        subst hen htn
+        have he : en ≤ 65535 := by omega
+        have ht1 : 1 ≤ tn := by omega
+        have ht2 : tn ≤ 4095 := by omega
+        simp only [«round_trip_estate_tag_16_16_16_16_16:ensures/7», Lynx.apply_eq]
+        exact Elixir.AshStrangler.UuidV8.W.rt_ens_net depth en tn he ht1 ht2 (16, (n1 + 32768).toNat) [(16, (n2 + 32768).toNat), (16, (n3 + 32768).toNat), (16, (n4 + 32768).toNat), (16, (n5 + 32768).toNat)] (by simp [Elixir.AshStrangler.UuidV8.W.Fit] <;> omega) (by simp) _ _ rfl (by simp [Elixir.AshStrangler.UuidV8.W.pT] <;> omega)
         ⟩
       """
     )
