@@ -78,7 +78,11 @@ defmodule AshStrangler.Lens do
   How well the reverse behaves.
 
   `:yes` — a total bijection, proven (for `affine`, over integers: floating-point and
-  `Decimal` arithmetic round). `:semi` — a partial isomorphism: invertible
+  `Decimal` arithmetic round). For a `collapse` it is a bijection between the attribute's
+  declared states and their canonical legacy encodings: every declared state survives a
+  write followed by a read, and a legacy row outside the canonical encodings (a flag
+  combination no state's `set:` writes, or one holding a `NULL`) is normalised to its
+  state's canonical encoding when the attribute is written. `:semi` — a partial isomorphism: invertible
   modulo a declared default, a separator, or a `touch()`. `:no` — no reverse
   exists; the mapping is read-only.
   """
@@ -539,7 +543,12 @@ defmodule AshStrangler.Lens do
 
   # --- collapse ----------------------------------------------------------------
 
-  defp collapse_build(%Collapse{} = entry, context, _source) do
+  defp collapse_build(%Collapse{} = entry, context, _source), do: collapse_lens(entry, context)
+
+  @doc false
+  # Public so a law can build the lens without the DSL.
+  @spec collapse_lens(struct(), term()) :: t()
+  def collapse_lens(%Collapse{} = entry, context) do
     forward = collapse_forward(entry)
 
     columns =
@@ -759,7 +768,12 @@ defmodule AshStrangler.Lens do
 
   # --- coalesce ----------------------------------------------------------------
 
-  defp coalesce_build(%Coalesce{} = entry, _context, _source) do
+  defp coalesce_build(%Coalesce{} = entry, _context, _source), do: coalesce_lens(entry)
+
+  @doc false
+  # Public so a law can build the lens without the DSL.
+  @spec coalesce_lens(struct()) :: t()
+  def coalesce_lens(%Coalesce{} = entry) do
     %__MODULE__{
       attribute: entry.attribute,
       entry: entry,
