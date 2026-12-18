@@ -47,8 +47,9 @@ defmodule AshStrangler.Laws.LensRoundTripTest do
 
     * `reference`: its forward and reverse go through `KeyKinds.encode/decode`, which read the
       estate registry from the DSL. A registry-as-data seam would be a separate claim.
-    * `map` with `zone:` or a derived cast; `coalesce`, `concat` and `collapse` (`:semi`);
-      `constant`, `unmapped`, `key`.
+    * `map` with `zone:` or a derived cast; `constant`, `unmapped`, `key`. The `:semi`
+      combinators are in `lens_semi_test.exs` (`coalesce`, `collapse` at one instance); `concat`
+      is not claimed.
     * `affine` over floats or `Decimal`: rounding breaks `(x*m + k - k)/m == x`, so the `:yes`
       claim for `affine` holds over integers only (the lens docs now say so).
     * decode tables of other sizes or non-integer values. A legacy value outside the table reads
@@ -123,7 +124,7 @@ defmodule AshStrangler.Laws.LensRoundTripTest do
     cutoff Elixir.Ash.Resource.Info
     cutoff Elixir.Spark
 
-    postlude(["postlude_lens_round_trip"])
+    postlude(["postlude_lens_common", "postlude_lens_round_trip"])
 
     law(rename_get_put(x),
       requires: (is_integer(x) or x == nil),
