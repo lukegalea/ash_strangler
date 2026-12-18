@@ -29,7 +29,7 @@ defmodule AshStrangler.Dsl do
   | `map` with `zone:` | total bijection | `AT TIME ZONE` again, the other way |
   | `map` with a derived cast | total bijection | the cast the other way |
   | `negate` | total bijection | itself |
-  | `affine` | total bijection | `(y - add) / multiply` |
+  | `affine` | total bijection over integers; floats and decimals round | `(y - add) / multiply` |
   | `decode` | total bijection | the inverted value table |
   | `coalesce` | partial | `NULLIF` |
   | `concat` | partial | `split_part` |
