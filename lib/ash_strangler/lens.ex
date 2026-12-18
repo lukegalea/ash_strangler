@@ -77,7 +77,8 @@ defmodule AshStrangler.Lens do
   @typedoc """
   How well the reverse behaves.
 
-  `:yes` — a total bijection, proven. `:semi` — a partial isomorphism: invertible
+  `:yes` — a total bijection, proven (for `affine`, over integers: floating-point and
+  `Decimal` arithmetic round). `:semi` — a partial isomorphism: invertible
   modulo a declared default, a separator, or a `touch()`. `:no` — no reverse
   exists; the mapping is read-only.
   """
@@ -386,6 +387,27 @@ defmodule AshStrangler.Lens do
     {forward, backward, combinator, type} =
       decorate(entry, context, forward, column, zone)
 
+    map_lens_struct(entry, forward, backward, column, combinator, type, Expr.refs(forward))
+  end
+
+  @doc false
+  # A plain rename, as `build/3` makes it when the column and the attribute need no
+  # `zone:` and no derived cast: the value passes through unchanged in both
+  # directions. Public so a law can build it without the DSL.
+  @spec rename_lens(struct()) :: t()
+  def rename_lens(%MapEntry{from: column} = entry) when is_atom(column) do
+    map_lens_struct(
+      entry,
+      column_ref(column),
+      attr_ref(entry.attribute),
+      column,
+      :rename,
+      :identity,
+      [{[], column}]
+    )
+  end
+
+  defp map_lens_struct(entry, forward, backward, column, combinator, type, sources) do
     %__MODULE__{
       attribute: entry.attribute,
       entry: entry,
@@ -395,7 +417,7 @@ defmodule AshStrangler.Lens do
       invertible: :yes,
       type: type,
       because: entry.because,
-      sources: Expr.refs(forward)
+      sources: sources
     }
   end
 
@@ -479,8 +501,14 @@ defmodule AshStrangler.Lens do
   # order is not guaranteed, and unstable generated SQL would make every
   # golden-output test flake and every regenerated migration look like a change.
   defp decode_build(%Decode{} = entry, _context, _source) do
-    pairs = Enum.sort_by(entry.values, fn {legacy, _modern} -> inspect(legacy) end)
+    decode_lens(entry, Enum.sort_by(entry.values, fn {legacy, _modern} -> inspect(legacy) end))
+  end
 
+  @doc false
+  # The decode lens over already-ordered `pairs`. Public so a law can build it
+  # without the DSL; `decode_build/3` supplies the ordering.
+  @spec decode_lens(struct(), [{term(), term()}]) :: t()
+  def decode_lens(%Decode{} = entry, pairs) do
     forward =
       call(:strangler_case, [
         column_ref(entry.from),
@@ -802,7 +830,12 @@ defmodule AshStrangler.Lens do
 
   # --- negate ------------------------------------------------------------------
 
-  defp negate_build(%Negate{} = entry, _context, _source) do
+  defp negate_build(%Negate{} = entry, _context, _source), do: negate_lens(entry)
+
+  @doc false
+  # Public so a law can build the lens without the DSL.
+  @spec negate_lens(struct()) :: t()
+  def negate_lens(%Negate{} = entry) do
     %__MODULE__{
       attribute: entry.attribute,
       entry: entry,
@@ -845,7 +878,12 @@ defmodule AshStrangler.Lens do
 
   # --- affine ------------------------------------------------------------------
 
-  defp affine_build(%Affine{} = entry, _context, _source) do
+  defp affine_build(%Affine{} = entry, _context, _source), do: affine_lens(entry)
+
+  @doc false
+  # Public so a law can build the lens without the DSL.
+  @spec affine_lens(struct()) :: t()
+  def affine_lens(%Affine{} = entry) do
     forward =
       call(:+, [call(:*, [column_ref(entry.from), entry.multiply], true), entry.add], true)
 
