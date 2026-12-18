@@ -44,7 +44,10 @@ defmodule AshStrangler.Translate.Backward do
         {:halt, :error}
 
       value, {:ok, acc} ->
-        case Eval.put(lens, %{lens.attribute => value}) do
+        # The write expressions of the exact combinators never read the clock; `now: nil`
+        # keeps `put` from asking for it, so the answer depends on the lens and the
+        # literal alone.
+        case Eval.put(lens, %{lens.attribute => value}, now: nil) do
           {:ok, [{^column, encoded}]} when not is_nil(encoded) -> {:cont, {:ok, [encoded | acc]}}
           _ -> {:halt, :error}
         end
