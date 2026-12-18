@@ -31,6 +31,14 @@ defmodule AshStrangler.Translate do
       is then the answer), and never for a lens whose reverse is not exact
       (`affine`, a cast, `concat`).
 
+      The rewrite is exact for rows whose source column holds a value the lens
+      maps (a `decode` table entry) or `NULL`. A `decode` over a column that can
+      hold a value outside its table reads `NULL` for such a row, so
+      `state != :finished` and `not (state == :finished)` are not true of it
+      through the façade, but `status != 'done'` is true of it through the
+      rewrite. For `==` and `in` the rows selected agree; for `!=`, and for any
+      comparison under `not`, they do not.
+
   ## What is refused
 
   A reference with a relationship path, `exists/2`, `parent/1`, and any
@@ -47,12 +55,7 @@ defmodule AshStrangler.Translate do
 
   alias Ash.Query.Ref
   alias AshStrangler.{Eval, Expr, Lens}
-
-  # The combinators whose reverse is exact for a comparison with a literal: a
-  # rename, a decode table and a negation. An `affine` is not (integer division
-  # makes `3 * x + 7 == 8` true of `x == 0`), a `cast` is not (a case-insensitive
-  # comparison must stay case-insensitive), and a `concat` is not injective.
-  @exact [:rename, :decode, :negate]
+  alias AshStrangler.Translate.Backward
 
   @comparisons [Ash.Query.Operator.Eq, Ash.Query.Operator.NotEq, Ash.Query.Operator.In]
 
@@ -145,11 +148,10 @@ defmodule AshStrangler.Translate do
   # --- backward rewrite -------------------------------------------------------
 
   defp rewrite_comparison(lenses, node, %Ref{attribute: attribute}, source) do
-    with %Lens{combinator: combinator, writes: [{column, _backward}]} = lens
-         when combinator in @exact <- Map.get(lenses, field_name(attribute)),
+    with %Lens{} = lens <- Map.get(lenses, field_name(attribute)),
          true <- Eval.evaluable?(lens),
          true <- literal?(node.right),
-         {:ok, values} <- encode(lens, column, node.right),
+         {:ok, column, values} <- backward(lens, node.right),
          {:ok, source_ref} <- source_ref(column, source) do
       {:halt, %{node | left: source_ref, right: values}}
     else
@@ -169,34 +171,12 @@ defmodule AshStrangler.Translate do
   defp literal?(%MapSet{} = values), do: not Ash.Expr.expr?(MapSet.to_list(values))
   defp literal?(values), do: not Ash.Expr.expr?(values)
 
-  defp encode(lens, column, %MapSet{} = values) do
-    with {:ok, encoded} <- encode_all(lens, column, MapSet.to_list(values)),
-         do: {:ok, MapSet.new(encoded)}
+  defp backward(lens, %MapSet{} = values) do
+    with {:ok, column, encoded} <- Backward.plan(lens, MapSet.to_list(values)),
+         do: {:ok, column, MapSet.new(encoded)}
   end
 
-  defp encode(lens, column, values) when is_list(values), do: encode_all(lens, column, values)
-
-  defp encode(lens, column, value) do
-    with {:ok, [encoded]} <- encode_all(lens, column, [value]), do: {:ok, encoded}
-  end
-
-  defp encode_all(lens, column, values) do
-    values
-    |> Enum.reduce_while({:ok, []}, fn
-      nil, _acc ->
-        {:halt, :error}
-
-      value, {:ok, acc} ->
-        case Eval.put(lens, %{lens.attribute => value}) do
-          {:ok, [{^column, encoded}]} when not is_nil(encoded) -> {:cont, {:ok, [encoded | acc]}}
-          _ -> {:halt, :error}
-        end
-    end)
-    |> case do
-      {:ok, acc} -> {:ok, Enum.reverse(acc)}
-      :error -> :error
-    end
-  end
+  defp backward(lens, values), do: Backward.plan(lens, values)
 
   defp source_ref(column, source) do
     Ash.Filter.hydrate_refs(
