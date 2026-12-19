@@ -375,6 +375,94 @@ defmodule AshStrangler.EvalTest do
       end
     end
 
+    test "the backward rewrite is taken at the root and through and/or, and not under not" do
+      lenses = lenses()
+
+      assert {:ok, %Ash.Query.BooleanExpression{op: :and, left: %Ash.Query.Operator.Eq{} = left}} =
+               AshStrangler.Translate.filter(
+                 lenses,
+                 facade_filter(expr(state == :finished and scaled > 7)),
+                 Source
+               )
+
+      assert %Ash.Query.Ref{attribute: %{name: :status}} = left.left
+
+      assert {:ok, %Ash.Query.Not{expression: inner}} =
+               AshStrangler.Translate.filter(
+                 lenses,
+                 facade_filter(expr(not (state == :finished))),
+                 Source
+               )
+
+      refute match?(%Ash.Query.Ref{attribute: %{name: :status}}, inner.left)
+    end
+
+    # A struct is not cast, so a row can hold a status the source's constraint would refuse:
+    # the case a legacy column without a CHECK constraint presents. The façade reads NULL.
+    defp decode_rows(statuses) do
+      for {status, n} <- Enum.with_index(statuses) do
+        struct!(Source,
+          id: "00000000-0000-0000-0000-00000000010#{n}",
+          status: status,
+          flag: false
+        )
+      end
+    end
+
+    defp decode_selects(table, statuses, expression, front) do
+      lenses =
+        Lens.over(Source, Facade, [
+          %AshStrangler.Decode{attribute: :state, from: :status, values: table}
+        ])
+
+      rows = decode_rows(statuses)
+      {:ok, filter} = AshStrangler.Translate.filter(lenses, facade_filter(expression), Source)
+
+      {:ok, selected} =
+        Ash.Filter.Runtime.filter_matches(AshStrangler.EvalTest.Domain, rows, filter)
+
+      expected =
+        for row <- rows, front.(Eval.forward(lenses.state, row, [])), do: row.id
+
+      {Enum.map(selected, & &1.id), expected}
+    end
+
+    test "a status outside the decode table selects the rows the façade shows" do
+      statuses = [:open, :done, :cancelled, :weird, nil]
+      known = &(not is_nil(&1))
+
+      for {expression, front} <- [
+            {expr(state == :finished), &(&1 == :finished)},
+            {expr(state in [:finished, :dropped]), &(&1 in [:finished, :dropped])},
+            {expr(state != :finished), &(known.(&1) and &1 != :finished)},
+            {expr(not (state == :finished)), &(known.(&1) and &1 != :finished)},
+            {expr(state not in [:finished]), &(known.(&1) and &1 not in [:finished])},
+            {expr(not (state != :finished)), &(&1 == :finished)},
+            {expr(state == :finished or state == :new), &(&1 in [:finished, :new])},
+            {expr(state != :finished and state != :new),
+             &(known.(&1) and &1 not in [:finished, :new])}
+          ] do
+        {selected, expected} = decode_selects(@decode, statuses, expression, front)
+        assert selected == expected, "#{inspect(expression)} selects other rows than the façade"
+      end
+    end
+
+    test "a decode table with two legacy values for one modern value selects every such row" do
+      table = %{open: :new, done: :new, cancelled: :dropped}
+      statuses = [:open, :done, :cancelled]
+
+      for {expression, front} <- [
+            {expr(state == :new), &(&1 == :new)},
+            {expr(state in [:new]), &(&1 == :new)},
+            {expr(state != :new), &(&1 != :new)},
+            {expr(not (state == :new)), &(&1 != :new)},
+            {expr(state == :dropped), &(&1 == :dropped)}
+          ] do
+        {selected, expected} = decode_selects(table, statuses, expression, front)
+        assert selected == expected, "#{inspect(expression)} selects other rows than the façade"
+      end
+    end
+
     test "a reference the lens has no forward for is refused, never dropped" do
       assert {:error, {:untranslatable, {"it has no forward lens", :title}}} =
                AshStrangler.Translate.filter(

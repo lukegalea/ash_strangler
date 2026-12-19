@@ -31,13 +31,18 @@ defmodule AshStrangler.Translate do
       is then the answer), and never for a lens whose reverse is not exact
       (`affine`, a cast, `concat`).
 
-      The rewrite is exact for rows whose source column holds a value the lens
-      maps (a `decode` table entry) or `NULL`. A `decode` over a column that can
-      hold a value outside its table reads `NULL` for such a row, so
-      `state != :finished` and `not (state == :finished)` are not true of it
-      through the façade, but `status != 'done'` is true of it through the
-      rewrite. For `==` and `in` the rows selected agree; for `!=`, and for any
-      comparison under `not`, they do not.
+      Three limits keep it exact. It is taken only for a comparison reached
+      from the root through `and` and `or`: under `not`, or inside a call, a
+      value that is `NULL` through the façade and `false` through the rewrite
+      selects different rows, so those subtrees are forward substitution. A
+      `decode` is never rewritten for `!=`, because a source row holding a
+      value outside the table reads `NULL` through the façade (so
+      `state != :finished` is not true of it) while `status != 'done'` is true
+      of it. And a `decode` whose table sends two legacy values to one modern
+      value is never rewritten, because the put of that value names only one
+      legacy value. The rewrite is exact for rows whose source column holds a
+      value the lens maps (a `decode` table entry) or `NULL`, and for `==` and
+      `in` it selects the same rows for any other value as well.
 
   ## What is refused
 
@@ -71,26 +76,58 @@ defmodule AshStrangler.Translate do
   def filter(_lenses, nil, _source), do: {:ok, nil}
 
   def filter(lenses, expression, source) do
-    {:ok,
-     Ash.Filter.map(expression, fn
-       %Ref{relationship_path: [_ | _]} = ref ->
-         refuse!(ref, "a reference through a relationship")
-
-       %Ref{} = ref ->
-         {:halt, forward_expression!(lenses, ref, source)}
-
-       %{__struct__: struct} = node when struct in [Ash.Query.Exists, Ash.Query.Parent] ->
-         refuse!(node, inspect(struct))
-
-       %{__struct__: struct, left: %Ref{relationship_path: []} = ref} = node
-       when struct in @comparisons ->
-         rewrite_comparison(lenses, node, ref, source)
-
-       other ->
-         other
-     end)}
+    {:ok, translate(lenses, expression, source)}
   catch
     {:untranslatable, reason} -> {:error, {:untranslatable, reason}}
+  end
+
+  # The walk keeps to the nodes through which a row is selected by being `true`:
+  # `and` and `or`. A comparison reached that way may take the backward rewrite,
+  # because the rewrite and the original can differ only between `false` and `NULL`
+  # (never `true`), and `and` and `or` do not turn that difference into one in
+  # whether the row is selected. Under `not`, as the argument of a call or anywhere
+  # else, `false` and `NULL` are different values, so the whole subtree is forward
+  # substitution.
+  defp translate(
+         lenses,
+         %Ash.Query.BooleanExpression{op: op, left: left, right: right} = node,
+         source
+       )
+       when op in [:and, :or],
+       do: %{
+         node
+         | left: translate(lenses, left, source),
+           right: translate(lenses, right, source)
+       }
+
+  defp translate(
+         lenses,
+         %{__struct__: struct, left: %Ref{relationship_path: []} = ref} = node,
+         source
+       )
+       when struct in @comparisons do
+    case rewrite_comparison(lenses, node, ref, source) do
+      {:ok, rewritten} -> rewritten
+      :error -> substitute(lenses, node, source)
+    end
+  end
+
+  defp translate(lenses, other, source), do: substitute(lenses, other, source)
+
+  defp substitute(lenses, expression, source) do
+    Ash.Filter.map(expression, fn
+      %Ref{relationship_path: [_ | _]} = ref ->
+        refuse!(ref, "a reference through a relationship")
+
+      %Ref{} = ref ->
+        {:halt, forward_expression!(lenses, ref, source)}
+
+      %{__struct__: struct} = node when struct in [Ash.Query.Exists, Ash.Query.Parent] ->
+        refuse!(node, inspect(struct))
+
+      other ->
+        other
+    end)
   end
 
   @doc """
@@ -151,14 +188,13 @@ defmodule AshStrangler.Translate do
     with %Lens{} = lens <- Map.get(lenses, field_name(attribute)),
          true <- Eval.evaluable?(lens),
          true <- literal?(node.right),
-         {:ok, column, values} <- backward(lens, node.right),
+         {:ok, column, values} <- backward(lens, node.__struct__.operator(), node.right),
          {:ok, source_ref} <- source_ref(column, source) do
-      {:halt, %{node | left: source_ref, right: values}}
+      {:ok, %{node | left: source_ref, right: values}}
     else
-      # Not rewritten: the walk goes on to the references, which forward
-      # substitution replaces — on both sides when the right side is itself an
-      # expression.
-      _ -> node
+      # Not rewritten: forward substitution replaces the references, on both sides
+      # when the right side is itself an expression.
+      _ -> :error
     end
   end
 
@@ -171,12 +207,12 @@ defmodule AshStrangler.Translate do
   defp literal?(%MapSet{} = values), do: not Ash.Expr.expr?(MapSet.to_list(values))
   defp literal?(values), do: not Ash.Expr.expr?(values)
 
-  defp backward(lens, %MapSet{} = values) do
-    with {:ok, column, encoded} <- Backward.plan(lens, MapSet.to_list(values)),
+  defp backward(lens, operator, %MapSet{} = values) do
+    with {:ok, column, encoded} <- Backward.plan(lens, operator, MapSet.to_list(values)),
          do: {:ok, column, MapSet.new(encoded)}
   end
 
-  defp backward(lens, values), do: Backward.plan(lens, values)
+  defp backward(lens, operator, values), do: Backward.plan(lens, operator, values)
 
   defp source_ref(column, source) do
     Ash.Filter.hydrate_refs(
