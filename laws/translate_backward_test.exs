@@ -4,13 +4,14 @@
 
 defmodule AshStrangler.Laws.TranslateBackwardTest do
   @moduledoc """
-  What is proved: the exact half of `Translate`'s backward rewrite. `Translate.filter/3` rewrites a
-  comparison of a façade attribute with a literal (`==`, `!=`, `in`) into a comparison of the source
-  column with the literal put through the lens, for a `rename`, a `decode` and a `negate`. The
-  decision and the encoding are `Translate.Backward.plan/2`: `{:ok, column, encoded}`, or `:error`
-  when the comparison must stay whole. The laws are about `plan/2` and what it says, with the
-  lenses built by the public constructors `Lens.rename_lens/1`, `Lens.negate_lens/1`,
-  `Lens.decode_lens/2` (and `Lens.affine_lens/1`, `Lens.coalesce_lens/1` for what is refused).
+  What is proved: the exact half of `Translate`'s backward rewrite, and the rule that decides where
+  it may be taken. `Translate.filter/3` rewrites a comparison of a façade attribute with a literal
+  (`==`, `!=`, `in`) into a comparison of the source column with the literal put through the lens,
+  for a `rename`, a `decode` and a `negate`. The decision and the encoding are
+  `Translate.Backward.plan/3`: `{:ok, column, encoded}`, or `:error` when the comparison must stay
+  whole. The laws are about `plan/3` and what it says, with the lenses built by the public
+  constructors `Lens.rename_lens/1`, `Lens.negate_lens/1`, `Lens.decode_lens/2` (and
+  `Lens.affine_lens/1`, `Lens.coalesce_lens/1` for what is refused).
 
   Notation. `orig` is forward substitution evaluated: the comparison with the attribute replaced
   by the lens's forward expression, run by `Eval.forward/3` on a source row. `rewritten` is the
@@ -18,41 +19,54 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
   same row. Both go through the real evaluator, so `NULL` is three-valued.
 
     * `rename_exact`, `negate_exact`: `plan` encodes the literal (and a two-literal `in` list) as
-      the lens's put does, the lens is classed `:yes`, and for `==`, `!=` and `in` and every row
-      value (an integer or `NULL`; `true`, `false` or `NULL`) `orig` and `rewritten` are the same
-      three-valued value.
-    * `decode_exact`: the same for a two-entry integer table, when the row's column holds a table
-      value or `NULL`. Equal as three-valued values, so the rewrite is safe under `not`, `and`
-      and `or` there.
+      the lens's put does, for every operator, the lens is classed `:yes`, and for `==`, `!=` and
+      `in` and every row value (an integer or `NULL`; `true`, `false` or `NULL`) `orig` and
+      `rewritten` are the same three-valued value. So the rewrite is exact in every position.
+    * `decode_exact`: for a two-entry integer table with distinct modern values, `plan` encodes
+      for `==` and `in`, and `orig` and `rewritten` are the same three-valued value when the row's
+      column holds a table value or `NULL`. For `!=` it answers `:error`: a decode is never
+      rewritten for `!=`.
     * `decode_match_set`: for `==` and `in`, and the column holding any integer or `NULL`, the
-      rewritten comparison selects exactly the rows forward substitution selects.
+      rewritten comparison selects exactly the rows forward substitution selects. This is what
+      lets a decode be rewritten where a row is selected by being `true`, even for a column
+      holding a value outside the table.
+    * `decode_many_to_one_never_rewritten`: a decode whose table sends two legacy values to one
+      modern value is never rewritten, for `==`, `!=` and `in`.
     * `decode_unencodable`: a literal the table cannot produce is never rewritten, alone or in
       a list.
     * `nil_never_rewritten`: a `nil` literal is never rewritten, alone or in a list.
     * `inexact_never_rewritten`: `affine` and `coalesce` are never rewritten.
+    * `and_or_keep_selection`: for `and` and `or`, replacing an operand by one that is `true`
+      exactly when it was `true` leaves the node `true` exactly when it was. A rewritten
+      comparison differs from the original only between `false` and `NULL`, so a row is selected
+      the same through an and/or chain. `not` has no such law, and it cannot: `not NULL` is
+      `NULL` and `not false` is `true`. `Translate.filter/3` therefore takes the rewrite only for a
+      comparison reached from the root through `and` and `or`.
 
   How it is proved. `postlude_translate/Translate.lean` states the lens terms and evaluates both
   sides: `eval/2` is unfolded one dispatcher level per call, and `Eval.compare/3` is proved once
   for integer pairs, for `NULL`, and for the booleans, so no ordering case tree is unfolded. The
   agreement is stated as `exists r, orig = ok r and rewritten = ok r`, so neither side can
-  be an error.
+  be an error. The facts that need no case analysis on an integer (the refusals, the
+  three-valued truth tables of `and` and `or`) are closed by `rfl`, which evaluates the
+  translated term.
 
   Not proved, and not claimed:
 
-    * `decode`, the row's column holding a value outside the table. The façade attribute reads
-      `NULL` there, so `state != x`, and any comparison under `not`, differ from the rewrite:
-      `status != 'done'` is true of a row the façade filter does not select. Only `==` and `in`
-      agree there, as match sets (`decode_match_set`), not as values. A probe on a real
-      `Ash.Filter.Runtime` run shows it; the library issue is ash_strangler#115.
-    * That `Translate.filter/3` calls `plan/2` as it should: the `Ash.Filter.map/2` walk, the
-      literal check, `MapSet` wrapping, `hydrate_refs/2` and the node rewrite are Ash glue,
-      measured by `eval_test.exs`.
+    * That `Translate.filter/3` takes the rewrite only where the laws allow: the walk over
+      `and`, `or`, `not` and every other node is Ash glue (`Ash.Filter.map/2` below a node that
+      is not rewritten), measured by `eval_test.exs` on rows with a status outside the table, a
+      table with a repeated modern value and each shape of filter, not proved. Neither are the
+      literal check, `MapSet` wrapping, `hydrate_refs/2` and the node rewrite.
+    * Non-boolean contexts: the laws say nothing about a comparison used as an operand of a call
+      or of `==`, which the walk leaves to forward substitution.
     * Refusal: `exists/2`, `parent/1`, a relationship reference, `fragment` and the
       `:strangler_*` calls are refused by `Translate.filter/3`, never dropped. That is the walk
       plus a throw; there is no model of it here.
     * That forward substitution's SQL or Ash rendering equals `Eval`'s evaluation: measured by
       the differential property test, not proved. `Translate.sort/2` is not claimed.
-    * Other table sizes, atom or text values, `in` lists of other lengths, duplicate literals.
+    * Other table sizes, atom or text values (a real column holds atoms or strings; the laws use
+      integers), `in` lists of other lengths, duplicate literals.
   """
 
   use ExUnit.Case, async: false
@@ -73,9 +87,9 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
     do: Eval.forward(%{lens | forward: cmp(name, lens.forward, literal)}, row, now: 0)
 
   # The backward rewrite: the source column compared with the encoded literal, evaluated on the
-  # same row. `:no_rewrite` when `Backward.plan/2` declines.
+  # same row. `:no_rewrite` when `Backward.plan/3` declines.
   defp rewritten(lens, name, literal, row) do
-    case Backward.plan(lens, literal) do
+    case Backward.plan(lens, name, literal) do
       {:ok, column, encoded} ->
         Eval.forward(
           %{
@@ -90,6 +104,18 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
       :error ->
         :no_rewrite
     end
+  end
+
+  # `left op right` over the truth values `true`, `false` and `NULL`, evaluated by the real
+  # evaluator, as a façade filter `and`/`or` node is.
+  defp junction(op, left, right) do
+    lens = Lens.rename_lens(%AshStrangler.Map{attribute: :a, from: :c})
+
+    Eval.forward(
+      %{lens | forward: %Ash.Query.BooleanExpression{op: op, left: left, right: right}},
+      %{},
+      now: 0
+    )
   end
 
   # The legacy value a decode over `[{l1, m1}, {l2, m2}]` writes for the modern value `v`.
@@ -156,8 +182,9 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
       ensures: case Lens.rename_lens(%AshStrangler.Map{attribute: :a, from: :c}) do
         lens ->
           Lens.classify(lens) == {:identity, invertible: :yes} and
-            Backward.plan(lens, v1) == {:ok, :c, v1} and
-            Backward.plan(lens, [v1, v2]) == {:ok, :c, [v1, v2]} and
+            Backward.plan(lens, :==, v1) == {:ok, :c, v1} and
+            Backward.plan(lens, :!=, v1) == {:ok, :c, v1} and
+            Backward.plan(lens, :in, [v1, v2]) == {:ok, :c, [v1, v2]} and
             orig(lens, :==, v1, %{c: x}) == rewritten(lens, :==, v1, %{c: x}) and
             orig(lens, :!=, v1, %{c: x}) == rewritten(lens, :!=, v1, %{c: x}) and
             orig(lens, :in, [v1, v2], %{c: x}) == rewritten(lens, :in, [v1, v2], %{c: x})
@@ -177,7 +204,7 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
         simp only [Lynx.apply, «rename_exact:ensures/3»]
         simp only [Elixir.AshStrangler.LensRT.ren_lens_eq, bind, Except.bind, pure, Except.pure]
         simp only [Elixir.AshStrangler.TranslateRT.plan_ren2 d a b]
-        simp [Elixir.AshStrangler.LensRT.ren_lens_eq, Elixir.AshStrangler.LensRT.ren_classify, Elixir.AshStrangler.TranslateRT.plan_ren1, Elixir.AshStrangler.TranslateRT.plan_ren2, o1, w1, o2, w2, o3, w3, Lynx.Except.andAlso]
+        simp [Elixir.AshStrangler.LensRT.ren_lens_eq, Elixir.AshStrangler.LensRT.ren_classify, Elixir.AshStrangler.TranslateRT.plan_ren1 d "==" (Or.inl rfl) a, Elixir.AshStrangler.TranslateRT.plan_ren1 d "!=" (Or.inr rfl) a, Elixir.AshStrangler.TranslateRT.plan_ren2, o1, w1, o2, w2, o3, w3, Lynx.Except.andAlso]
         ⟩
       """
     )
@@ -187,8 +214,9 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
       ensures: case Lens.negate_lens(%AshStrangler.Negate{attribute: :a, from: :c}) do
         lens ->
           Lens.classify(lens) == {:transformation, invertible: :yes} and
-            Backward.plan(lens, v1) == {:ok, :c, not v1} and
-            Backward.plan(lens, [v1, v2]) == {:ok, :c, [not v1, not v2]} and
+            Backward.plan(lens, :==, v1) == {:ok, :c, not v1} and
+            Backward.plan(lens, :!=, v1) == {:ok, :c, not v1} and
+            Backward.plan(lens, :in, [v1, v2]) == {:ok, :c, [not v1, not v2]} and
             orig(lens, :==, v1, %{c: x}) == rewritten(lens, :==, v1, %{c: x}) and
             orig(lens, :!=, v1, %{c: x}) == rewritten(lens, :!=, v1, %{c: x}) and
             orig(lens, :in, [v1, v2], %{c: x}) == rewritten(lens, :in, [v1, v2], %{c: x})
@@ -208,7 +236,7 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
         obtain ⟨r3, o3, w3⟩ := Elixir.AshStrangler.TranslateRT.neg_agree_in d xs s1 s2 hxs hs1 hs2
         simp only [Lynx.apply, «negate_exact:ensures/3»]
         simp only [Elixir.AshStrangler.LensRT.neg_lens_eq, bind, Except.bind, pure, Except.pure]
-        simp only [Elixir.AshStrangler.TranslateRT.plan_neg1 d s1 hs1, Elixir.AshStrangler.TranslateRT.plan_neg2 d s1 s2 hs1 hs2, Elixir.AshStrangler.TranslateRT.not_atom s1 hs1, Elixir.AshStrangler.TranslateRT.not_atom s2 hs2]
+        simp only [Elixir.AshStrangler.TranslateRT.plan_neg1 d "==" (Or.inl rfl) s1 hs1, Elixir.AshStrangler.TranslateRT.plan_neg1 d "!=" (Or.inr rfl) s1 hs1, Elixir.AshStrangler.TranslateRT.plan_neg2 d s1 s2 hs1 hs2, Elixir.AshStrangler.TranslateRT.not_atom s1 hs1, Elixir.AshStrangler.TranslateRT.not_atom s2 hs2]
         simp [Elixir.AshStrangler.LensRT.neg_classify, o1, w1, o2, w2, o3, w3, Lynx.Except.andAlso]
         ⟩
       """
@@ -219,10 +247,10 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
       ensures: case Lens.decode_lens(%AshStrangler.Decode{attribute: :a, from: :c, values: [{l1, m1}, {l2, m2}]}, [{l1, m1}, {l2, m2}]) do
         lens ->
           Lens.classify(lens) == {:transformation, invertible: :yes} and
-            Backward.plan(lens, v1) == {:ok, :c, legacy(v1, m1, l1, l2)} and
-            Backward.plan(lens, [v1, v2]) == {:ok, :c, [legacy(v1, m1, l1, l2), legacy(v2, m1, l1, l2)]} and
+            Backward.plan(lens, :==, v1) == {:ok, :c, legacy(v1, m1, l1, l2)} and
+            Backward.plan(lens, :!=, v1) == :error and
+            Backward.plan(lens, :in, [v1, v2]) == {:ok, :c, [legacy(v1, m1, l1, l2), legacy(v2, m1, l1, l2)]} and
             orig(lens, :==, v1, %{c: x}) == rewritten(lens, :==, v1, %{c: x}) and
-            orig(lens, :!=, v1, %{c: x}) == rewritten(lens, :!=, v1, %{c: x}) and
             orig(lens, :in, [v1, v2], %{c: x}) == rewritten(lens, :in, [v1, v2], %{c: x})
       end,
       proof: ~LEAN"""
@@ -246,15 +274,14 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
         obtain ⟨a, rfl, ha⟩ := Elixir.AshStrangler.TranslateRT.or2_int_of _ _ _ rv1
         obtain ⟨b, rfl, hb⟩ := Elixir.AshStrangler.TranslateRT.or2_int_of _ _ _ rv2
         have hx := Elixir.AshStrangler.LensRT.dec3_of _ l1 l2 rx
-        obtain ⟨r1, o1, w1⟩ := Elixir.AshStrangler.TranslateRT.dec_agree_cmp d l1 l2 m1 m2 hm hl "==" (Or.inl rfl) _ hx a ha
-        obtain ⟨r2, o2, w2⟩ := Elixir.AshStrangler.TranslateRT.dec_agree_cmp d l1 l2 m1 m2 hm hl "!=" (Or.inr rfl) _ hx a ha
+        obtain ⟨r1, o1, w1⟩ := Elixir.AshStrangler.TranslateRT.dec_agree_cmp d l1 l2 m1 m2 hm hl "==" rfl _ hx a ha
         obtain ⟨r3, o3, w3⟩ := Elixir.AshStrangler.TranslateRT.dec_agree_in d l1 l2 m1 m2 hm hl _ hx a b ha hb
-        have pa : Elixir.AshStrangler.Translate.Backward.«plan/2» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (Elixir.AshStrangler.LensRT.decL l1 l2 m1 m2) (Lynx.Term.integer a) = .ok (Lynx.Term.tuple #[Lynx.Term.atom "ok", Lynx.Term.atom "c", Lynx.Term.integer (if a = m1 then l1 else l2)]) := by rcases ha with rfl | rfl <;> simp [Elixir.AshStrangler.TranslateRT.plan_dec_m1, Elixir.AshStrangler.TranslateRT.plan_dec_m2, hm, hm.symm]
+        have pa : Elixir.AshStrangler.Translate.Backward.«plan/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (Elixir.AshStrangler.LensRT.decL l1 l2 m1 m2) (Lynx.Term.atom "==") (Lynx.Term.integer a) = .ok (Lynx.Term.tuple #[Lynx.Term.atom "ok", Lynx.Term.atom "c", Lynx.Term.integer (if a = m1 then l1 else l2)]) := by rcases ha with rfl | rfl <;> simp [Elixir.AshStrangler.TranslateRT.plan_dec_m1, Elixir.AshStrangler.TranslateRT.plan_dec_m2, hm, hm.symm]
         simp only [Lynx.apply, «decode_exact:ensures/7»]
         simp only [bind, Except.bind, pure, Except.pure]
         rw [Elixir.AshStrangler.TranslateRT.dec_lens_eq14 d l1 l2 m1 m2]
         simp only [bind, Except.bind, pure, Except.pure]
-        simp only [pa, Elixir.AshStrangler.TranslateRT.plan_dec_list d l1 l2 m1 m2 a b hm ha hb]
+        simp only [pa, Elixir.AshStrangler.TranslateRT.plan_dec_ne d l1 l2 m1 m2 (Lynx.Term.integer a), Elixir.AshStrangler.TranslateRT.plan_dec_list d l1 l2 m1 m2 a b hm ha hb]
         by_cases hA : a = m1 <;> by_cases hB : b = m1 <;> simp_all [«legacy/4», Elixir.AshStrangler.LensRT.dec_classify, Lynx.Except.andAlso]
         ⟩
       """
@@ -317,8 +344,8 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
       requires: is_integer(l1) and is_integer(l2) and is_integer(m1) and is_integer(m2) and l1 != l2 and m1 != m2 and is_integer(v) and v != m1 and v != m2,
       ensures: case Lens.decode_lens(%AshStrangler.Decode{attribute: :a, from: :c, values: [{l1, m1}, {l2, m2}]}, [{l1, m1}, {l2, m2}]) do
         lens ->
-          Backward.plan(lens, v) == :error and Backward.plan(lens, [m1, v]) == :error and
-            Backward.plan(lens, [v, m2]) == :error
+          Backward.plan(lens, :==, v) == :error and Backward.plan(lens, :in, [m1, v]) == :error and
+            Backward.plan(lens, :in, [v, m2]) == :error
       end,
       proof: ~LEAN"""
       exact ⟨14, fun depth hd => by
@@ -339,12 +366,68 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
         obtain ⟨w, rfl⟩ := Elixir.AshStrangler.LensRT.isint_of _ rvv
         have h1 := Elixir.AshStrangler.LensRT.ne_of _ _ rne3
         have h2 := Elixir.AshStrangler.LensRT.ne_of _ _ rne4
+        have hm := Elixir.AshStrangler.LensRT.ne_of _ _ rne2
         simp only [Lynx.apply, «decode_unencodable:ensures/5»]
         simp only [bind, Except.bind, pure, Except.pure]
         rw [Elixir.AshStrangler.TranslateRT.dec_lens_eq14 d l1 l2 m1 m2]
         simp only [bind, Except.bind, pure, Except.pure]
-        simp only [Elixir.AshStrangler.TranslateRT.plan_dec_o d l1 l2 m1 m2 w h1 h2, Elixir.AshStrangler.TranslateRT.plan_dec_o_l d l1 l2 m1 m2 w h1 h2, Elixir.AshStrangler.TranslateRT.plan_dec_o_r d l1 l2 m1 m2 w h1 h2]
+        simp only [Elixir.AshStrangler.TranslateRT.plan_dec_o d l1 l2 m1 m2 w h1 h2 hm, Elixir.AshStrangler.TranslateRT.plan_dec_o_l d l1 l2 m1 m2 w h1 h2 hm, Elixir.AshStrangler.TranslateRT.plan_dec_o_r d l1 l2 m1 m2 w h1 h2 hm]
         simp [Lynx.Except.andAlso]
+        ⟩
+      """
+    )
+
+    law(decode_many_to_one_never_rewritten(l1, l2, m, v),
+      requires: is_integer(l1) and is_integer(l2) and is_integer(m) and l1 != l2 and v === m,
+      ensures: case Lens.decode_lens(%AshStrangler.Decode{attribute: :a, from: :c, values: [{l1, m}, {l2, m}]}, [{l1, m}, {l2, m}]) do
+        lens ->
+          Backward.plan(lens, :==, v) == :error and Backward.plan(lens, :!=, v) == :error and
+            Backward.plan(lens, :in, [v, v]) == :error
+      end,
+      proof: ~LEAN"""
+      exact ⟨14, fun depth hd => by
+        obtain ⟨d, rfl⟩ : ∃ d, depth = d + 14 := ⟨depth - 14, by omega⟩
+        rw [«decode_many_to_one_never_rewritten:requires/4»] at requires
+        obtain ⟨r1, rv⟩ := Elixir.AshStrangler.LensRT.andAlso_true _ _ requires
+        obtain ⟨r2, rne⟩ := Elixir.AshStrangler.LensRT.andAlso_true _ _ r1
+        obtain ⟨r3, rm⟩ := Elixir.AshStrangler.LensRT.andAlso_true _ _ r2
+        obtain ⟨rl1, rl2⟩ := Elixir.AshStrangler.LensRT.andAlso_true _ _ r3
+        obtain ⟨l1, rfl⟩ := Elixir.AshStrangler.LensRT.isint_of _ rl1
+        obtain ⟨l2, rfl⟩ := Elixir.AshStrangler.LensRT.isint_of _ rl2
+        obtain ⟨m, rfl⟩ := Elixir.AshStrangler.LensRT.isint_of _ rm
+        have hv := Elixir.AshStrangler.LensRT.seq_of _ _ rv
+        subst hv
+        simp only [Lynx.apply, «decode_many_to_one_never_rewritten:ensures/4»]
+        simp only [bind, Except.bind, pure, Except.pure]
+        rw [Elixir.AshStrangler.TranslateRT.dec_lens_eq14 d l1 l2 m m]
+        simp only [bind, Except.bind, pure, Except.pure]
+        simp only [Elixir.AshStrangler.TranslateRT.plan_dec_many d l1 l2 m "==" (Or.inl rfl), Elixir.AshStrangler.TranslateRT.plan_dec_ne d l1 l2 m m, Elixir.AshStrangler.TranslateRT.plan_dec_many d l1 l2 m "in" (Or.inr rfl)]
+        simp [Lynx.Except.andAlso]
+        ⟩
+      """
+    )
+
+    law(and_or_keep_selection(a, a2, b, b2),
+      requires: (is_boolean(a) or a == nil) and (is_boolean(a2) or a2 == nil) and (is_boolean(b) or b == nil) and (is_boolean(b2) or b2 == nil) and (a == true) == (a2 == true) and (b == true) == (b2 == true),
+      ensures: (junction(:and, a, b) == true) == (junction(:and, a2, b2) == true) and
+          (junction(:or, a, b) == true) == (junction(:or, a2, b2) == true),
+      proof: ~LEAN"""
+      exact ⟨14, fun depth hd => by
+        obtain ⟨d, rfl⟩ : ∃ d, depth = d + 14 := ⟨depth - 14, by omega⟩
+        rw [«and_or_keep_selection:requires/4»] at requires
+        obtain ⟨r1, re2⟩ := Elixir.AshStrangler.LensRT.andAlso_true _ _ requires
+        obtain ⟨r2, re1⟩ := Elixir.AshStrangler.LensRT.andAlso_true _ _ r1
+        obtain ⟨r3, rb2⟩ := Elixir.AshStrangler.LensRT.andAlso_true _ _ r2
+        obtain ⟨r4, rb⟩ := Elixir.AshStrangler.LensRT.andAlso_true _ _ r3
+        obtain ⟨ra, ra2⟩ := Elixir.AshStrangler.LensRT.andAlso_true _ _ r4
+        obtain ⟨xa, rfl, hxa⟩ := Elixir.AshStrangler.TranslateRT.boolnil_of _ ra
+        obtain ⟨xa2, rfl, hxa2⟩ := Elixir.AshStrangler.TranslateRT.boolnil_of _ ra2
+        obtain ⟨xb, rfl, hxb⟩ := Elixir.AshStrangler.TranslateRT.boolnil_of _ rb
+        obtain ⟨xb2, rfl, hxb2⟩ := Elixir.AshStrangler.TranslateRT.boolnil_of _ rb2
+        simp only [Lynx.apply, «and_or_keep_selection:ensures/4»]
+        simp only [bind, Except.bind, pure, Except.pure]
+        rcases hxa with rfl | rfl | rfl <;> rcases hxa2 with rfl | rfl | rfl <;> rcases hxb with rfl | rfl | rfl <;> rcases hxb2 with rfl | rfl | rfl <;>
+          simp_all [Erlang.erlang.«==/2», Elixir.AshStrangler.TranslateRT.junction_and d, Elixir.AshStrangler.TranslateRT.junction_or d, Elixir.AshStrangler.TranslateRT.and3S, Elixir.AshStrangler.TranslateRT.or3S, Lynx.Except.andAlso]
         ⟩
       """
     )
@@ -355,9 +438,9 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
                      Lens.negate_lens(%AshStrangler.Negate{attribute: :a, from: :c}),
                      Lens.decode_lens(%AshStrangler.Decode{attribute: :a, from: :c, values: [{l1, m1}, {l2, m2}]}, [{l1, m1}, {l2, m2}])} do
         {rename, negate, decode} ->
-          Backward.plan(rename, nil) == :error and Backward.plan(rename, [v, nil]) == :error and
-            Backward.plan(negate, nil) == :error and Backward.plan(negate, [b, nil]) == :error and
-            Backward.plan(decode, nil) == :error and Backward.plan(decode, [m1, nil]) == :error
+          Backward.plan(rename, :==, nil) == :error and Backward.plan(rename, :in, [v, nil]) == :error and
+            Backward.plan(negate, :==, nil) == :error and Backward.plan(negate, :in, [b, nil]) == :error and
+            Backward.plan(decode, :==, nil) == :error and Backward.plan(decode, :in, [m1, nil]) == :error
       end,
       proof: ~LEAN"""
       exact ⟨14, fun depth hd => by
@@ -378,12 +461,13 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
         obtain ⟨m1, rfl⟩ := Elixir.AshStrangler.LensRT.isint_of _ rm1
         obtain ⟨m2, rfl⟩ := Elixir.AshStrangler.LensRT.isint_of _ rm2
         obtain ⟨p1, p2, p3⟩ := Elixir.AshStrangler.TranslateRT.plan_nil d
-        obtain ⟨q1, q2, q3⟩ := Elixir.AshStrangler.TranslateRT.plan_nil_list d vv s hs l1 l2 m1 m2
+        have hm := Elixir.AshStrangler.LensRT.ne_of _ _ rne2
+        obtain ⟨q1, q2, q3⟩ := Elixir.AshStrangler.TranslateRT.plan_nil_list d vv s hs l1 l2 m1 m2 hm
         simp only [Lynx.apply, «nil_never_rewritten:ensures/6»]
         simp only [Elixir.AshStrangler.LensRT.ren_lens_eq, Elixir.AshStrangler.LensRT.neg_lens_eq, bind, Except.bind, pure, Except.pure]
         rw [Elixir.AshStrangler.TranslateRT.dec_lens_eq14 d l1 l2 m1 m2]
         simp only [bind, Except.bind, pure, Except.pure]
-        simp only [p1, p2, p3 l1 l2 m1 m2, q1, q2, q3]
+        simp only [p1, p2, p3 l1 l2 m1 m2 hm, q1, q2, q3]
         simp [Lynx.Except.andAlso]
         ⟩
       """
@@ -394,8 +478,8 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
       ensures: case {Lens.affine_lens(%AshStrangler.Affine{attribute: :a, from: :c, multiply: m, add: k}),
                      Lens.coalesce_lens(%AshStrangler.Coalesce{attribute: :a, from: :c, default: d})} do
         {affine, coalesce} ->
-          Backward.plan(affine, v) == :error and Backward.plan(affine, [v]) == :error and
-            Backward.plan(coalesce, v) == :error and Backward.plan(coalesce, [v]) == :error
+          Backward.plan(affine, :==, v) == :error and Backward.plan(affine, :in, [v]) == :error and
+            Backward.plan(coalesce, :==, v) == :error and Backward.plan(coalesce, :in, [v]) == :error
       end,
       proof: ~LEAN"""
       exact ⟨14, fun depth hd => by
