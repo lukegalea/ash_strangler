@@ -46,6 +46,13 @@ defmodule AshStrangler.ObligationsDecodeVerdictTest do
       assert Obligations.decode_errors?(verdict)
     end
 
+    test "each colliding modern value is a group, in order of first appearance" do
+      table = [a: :y, b: :x, c: :y, d: :x, e: :z]
+      verdict = Obligations.decode_verdict(table, nil, nil)
+
+      assert verdict.put_get == {:collisions, [y: [:a, :c], x: [:b, :d]]}
+    end
+
     test "an unbounded legacy domain is a warning, an unbounded attribute is an error" do
       assert %{get_total: :unbounded} =
                verdict = Obligations.decode_verdict(@table, nil, [:new, :finished, :dropped])

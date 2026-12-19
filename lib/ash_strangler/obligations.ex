@@ -253,14 +253,26 @@ defmodule AshStrangler.Obligations do
   end
 
   defp collisions(pairs) do
-    pairs
-    |> Enum.group_by(fn {_legacy, modern} -> modern end, fn {legacy, _modern} -> legacy end)
-    |> Enum.filter(fn {_modern, legacy} -> length(legacy) > 1 end)
-    |> case do
+    case Enum.filter(group_by_modern(pairs, []), fn {_modern, legacy} -> length(legacy) > 1 end) do
       [] -> :ok
       groups -> {:collisions, groups}
     end
   end
+
+  # The legacy values of each modern value, groups in order of first appearance and legacy values
+  # in table order.
+  defp group_by_modern([], groups), do: groups
+
+  defp group_by_modern([{legacy, modern} | rest], groups),
+    do: group_by_modern(rest, add_legacy(groups, modern, legacy))
+
+  defp add_legacy([], modern, legacy), do: [{modern, [legacy]}]
+
+  defp add_legacy([{modern, legacy_values} | groups], modern, legacy),
+    do: [{modern, legacy_values ++ [legacy]} | groups]
+
+  defp add_legacy([group | groups], modern, legacy),
+    do: [group | add_legacy(groups, modern, legacy)]
 
   # GetTotal: every value the legacy column can hold must decode to something.
   #
@@ -403,7 +415,9 @@ defmodule AshStrangler.Obligations do
 
   defp counterexample_table(_entry, collisions) do
     rows =
-      Enum.flat_map(collisions, fn {modern, legacy_values} ->
+      collisions
+      |> Enum.sort_by(fn {modern, _legacy_values} -> modern end)
+      |> Enum.flat_map(fn {modern, legacy_values} ->
         Enum.map(legacy_values, fn legacy ->
           written_back = legacy_values |> Enum.sort_by(&inspect/1) |> List.first()
 
