@@ -7,12 +7,18 @@ defmodule AshStrangler.Translate.Backward do
   The pure half of `AshStrangler.Translate`'s backward rewrite: which lenses
   admit it, and what a literal becomes when it is put through the lens.
 
-  `plan/2` takes a lens and the literal (or a list of literals, for `in`) a
-  façade comparison holds, and answers `{:ok, column, encoded}` — compare the
-  source `column` with `encoded` instead — or `:error` when the comparison must
-  stay whole and forward substitution translates it. It reads no Ash filter and
-  no resource: `Translate` does the walking, the literal check and the
-  hydration around it.
+  `plan/3` takes a lens, the comparison's operator (`:==`, `:!=` or `:in`) and
+  the literal (or a list of literals, for `in`) a façade comparison holds, and
+  answers `{:ok, column, encoded}` — compare the source `column` with `encoded`
+  instead — or `:error` when the comparison must stay whole and forward
+  substitution translates it. It reads no Ash filter and no resource:
+  `Translate` does the walking, the literal check and the hydration around it.
+
+  A `decode` is refused for `!=`: a source row whose column holds a value outside
+  the table reads `NULL` through the façade, so `state != :finished` is not true
+  of it, but `status != 'done'` is. It is also refused when its table sends two
+  legacy values to one modern value, because the put of that modern value names
+  only one of them and the rewrite would miss the rows holding the other.
   """
 
   alias AshStrangler.{Eval, Lens}
@@ -23,19 +29,48 @@ defmodule AshStrangler.Translate.Backward do
   # comparison must stay case-insensitive), and a `concat` is not injective.
   @exact [:rename, :decode, :negate]
 
-  @spec plan(Lens.t(), term()) :: {:ok, atom(), term()} | :error
-  def plan(%Lens{combinator: combinator, writes: [{column, _backward}]} = lens, literals)
-      when combinator in @exact do
-    case literals do
-      values when is_list(values) ->
-        with {:ok, encoded} <- encode_all(lens, column, values), do: {:ok, column, encoded}
+  @spec plan(Lens.t(), :== | :!= | :in, term()) :: {:ok, atom(), term()} | :error
+  def plan(
+        %Lens{combinator: combinator, writes: [{column, backward}]} = lens,
+        operator,
+        literals
+      )
+      when combinator in @exact and operator in [:==, :!=, :in] do
+    if rewritable?(combinator, operator, backward) do
+      case literals do
+        values when is_list(values) ->
+          with {:ok, encoded} <- encode_all(lens, column, values), do: {:ok, column, encoded}
 
-      value ->
-        with {:ok, [encoded]} <- encode_all(lens, column, [value]), do: {:ok, column, encoded}
+        value ->
+          with {:ok, [encoded]} <- encode_all(lens, column, [value]),
+               do: {:ok, column, encoded}
+      end
+    else
+      :error
     end
   end
 
-  def plan(_lens, _literals), do: :error
+  def plan(_lens, _operator, _literals), do: :error
+
+  # A decode's `!=` is never exact (see the moduledoc), and a decode is exact for the
+  # other two only when its modern values are pairwise distinct. The pairs are read
+  # from the reverse expression, which is the table `encode_all/3` searches.
+  defp rewritable?(:decode, :!=, _backward), do: false
+
+  defp rewritable?(:decode, _operator, %{args: [_subject, pairs, _default]}),
+    do: distinct_modern?(pairs)
+
+  defp rewritable?(_combinator, _operator, _backward), do: true
+
+  defp distinct_modern?([]), do: true
+
+  defp distinct_modern?([{modern, _legacy} | rest]),
+    do: not modern_in?(rest, modern) and distinct_modern?(rest)
+
+  defp modern_in?([], _modern), do: false
+
+  defp modern_in?([{other, _legacy} | rest], modern),
+    do: other == modern or modern_in?(rest, modern)
 
   defp encode_all(lens, column, values) do
     values

@@ -34,6 +34,17 @@ Requires Elixir 1.20 or later.
   with a hand-written earlier migration, a table the diff calls "added" still survives,
   because the down never derives a drop from the diff. Only a resource with no snapshot — a
   first install — keeps the tear-down `down`. Pinned by tests in `codegen_test.exs`.
+- **A façade filter on a `decode`d attribute selects the rows the façade would show.**
+  `Translate.filter/3` rewrote `state != :finished`, and any comparison under `not`, onto
+  the source column, so a source row holding a value outside the decode table (read as
+  `NULL` through the façade) was selected by the translated filter and not by the façade's.
+  It also rewrote a comparison with a modern value that two legacy values map to onto one
+  legacy value only, and missed the rows holding the other. Now the backward rewrite is
+  taken only for a comparison reached from the root through `and` and `or`, never for `!=`
+  on a `decode`, and never for a `decode` whose table repeats a modern value; everything
+  else is forward substitution, which is exact. `state == :finished` still compares the
+  source column with its legacy value, so the source's index applies. Pinned by tests in
+  `eval_test.exs` and by the laws of `Translate.Backward.plan/3`.
 
 ### Features
 
