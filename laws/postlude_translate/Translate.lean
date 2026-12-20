@@ -11,6 +11,7 @@ public import Erlang.program
 public import LensCommon
 public import LensDecode
 public import LensRoundTrip
+public import Scalar
 @[expose] public section
 
 set_option maxHeartbeats 8000000
@@ -64,16 +65,6 @@ theorem eqeq_int_self (m : Int) : Erlang.erlang.«==/2» (Term.integer m) (Term.
 theorem sc_args (n : String) (p q : Term × Term) : Lynx.Term.getMapKeys [Term.atom "args"] (scT n p q)
     = [Term.cons (refT n) (Term.cons (Term.cons (Term.tuple #[p.1, p.2]) (Term.cons (Term.tuple #[q.1, q.2]) Term.nil)) (Term.cons (Term.atom "none") Term.nil))] := by
   simp [scT, Lynx.Term.getMapKeys]
-
-theorem plan_ren1 (d : Nat) (op : String) (hop : op = "==" ∨ op = "!=") (n : Int) :
-    Elixir.AshStrangler.Translate.Backward.«plan/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) renL (Term.atom op) (Term.integer n)
-      = .ok (Term.tuple #[Term.atom "ok", Term.atom "c", Term.integer n]) := by
-  rcases hop with rfl | rfl <;> rfl
-
-theorem plan_ren2 (d : Nat) (a b : Int) :
-    Elixir.AshStrangler.Translate.Backward.«plan/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) renL (Term.atom "in") (Term.list [Term.integer a, Term.integer b])
-      = .ok (Term.tuple #[Term.atom "ok", Term.atom "c", Term.list [Term.integer a, Term.integer b]]) := by
-  rfl
 
 theorem neg_keys : Lynx.Term.getMapKeys [Term.atom "__struct__", Term.atom "combinator", Term.atom "writes"] negL
     = [Term.atom "Elixir.AshStrangler.Lens", Term.atom "negate", Term.cons (Term.tuple #[Term.atom "c", notT (refT "a")]) Term.nil] := by
@@ -268,17 +259,6 @@ theorem dec_match_eq (d : Nat) (l1 l2 m1 m2 : Int) (h : m1 ≠ m2) (h' : l1 ≠ 
   · eval2_simp [decLf, cmpC, decEntry, refR, h, h.symm, h', h'.symm]
   · eval2_simp [decLf, cmpC, decEntry, refR, h, h.symm, h', h'.symm]
 
-theorem ren_fwd_agree_cmp (d : Nat) (op : String) (hop : op = "==" ∨ op = "!=") (x : Term) (hx : (∃ n : Int, x = Term.integer n) ∨ x = Term.atom "nil") (m : Int) :
-    ∃ r, Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (renLf (cmpC op (refT "c") (Term.integer m))) (Term.map [(Term.atom "c", x)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0]]) = .ok r ∧
-      Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (renLf (cmpC op (refR "c") (Term.integer m))) (Term.map [(Term.atom "c", x)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0]]) = .ok r := by
-  rcases hop with rfl | rfl <;> rcases hx with ⟨n, rfl⟩ | rfl <;> eval2_simp [renLf, cmpC, renEntry, refR]
-
-theorem ren_fwd_agree_in (d : Nat) (x : Term) (hx : (∃ n : Int, x = Term.integer n) ∨ x = Term.atom "nil") (m1 m2 : Int) :
-    ∃ r, Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (renLf (cmpC "in" (refT "c") (Term.list [Term.integer m1, Term.integer m2]))) (Term.map [(Term.atom "c", x)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0]]) = .ok r ∧
-      Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (renLf (cmpC "in" (refR "c") (Term.list [Term.integer m1, Term.integer m2]))) (Term.map [(Term.atom "c", x)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0]]) = .ok r := by
-  rcases hx with ⟨n, rfl⟩ | rfl <;> eval2_in_simp [renLf, cmpC, renEntry, refR]
-  all_goals (try (by_cases h1 : n = m1 <;> by_cases h2 : n = m2 <;> simp_all [Erlang.erlang.«not/1», Erlang.erlang.«/=/2», Erlang.erlang.«==/2»]))
-
 theorem cmp_ft : Term.compare ((atom "false").fuel (atom "true")) (atom "false") (atom "true") = Ordering.lt := by decide
 theorem cmp_tf : Term.compare ((atom "true").fuel (atom "false")) (atom "true") (atom "false") = Ordering.gt := by decide
 
@@ -291,20 +271,6 @@ theorem neg_fwd_agree_in (d : Nat) (x a b : String) (hx : x = "true" ∨ x = "fa
     ∃ r, Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (negLf (cmpC "in" (notT (refT "c")) (Term.list [Term.atom a, Term.atom b]))) (Term.map [(Term.atom "c", Term.atom x)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0]]) = .ok r ∧
       Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (negLf (cmpC "in" (refR "c") (Term.list [Term.atom (not3S a), Term.atom (not3S b)]))) (Term.map [(Term.atom "c", Term.atom x)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0]]) = .ok r := by
   rcases hx with rfl | rfl | rfl <;> rcases ha with rfl | rfl <;> rcases hb with rfl | rfl <;> eval_in_simp [negLf, cmpC, negEntry, refR, notT, not3S, Erlang.erlang.«=/=/2», Erlang.erlang.«</2», cmp_ft, cmp_tf]
-
-theorem ren_agree_cmp (d : Nat) (op : String) (hop : op = "==" ∨ op = "!=") (x : Term) (hx : (∃ n : Int, x = Term.integer n) ∨ x = Term.atom "nil") (m : Int) :
-    ∃ r, Elixir.AshStrangler.Laws.TranslateBackwardTest.«orig/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) renL (Term.atom op) (Term.integer m) (Term.map [(Term.atom "c", x)]) = .ok r ∧
-      Elixir.AshStrangler.Laws.TranslateBackwardTest.«rewritten/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) renL (Term.atom op) (Term.integer m) (Term.map [(Term.atom "c", x)]) = .ok r := by
-  simp [Elixir.AshStrangler.Laws.TranslateBackwardTest.«orig/4», Elixir.AshStrangler.Laws.TranslateBackwardTest.«rewritten/4», Elixir.AshStrangler.Laws.TranslateBackwardTest.«cmp/3», Lynx.Except.tryWith_ok, ren_fwdkey, ren_update, ren_is_map, plan_ren1 d op hop m]
-  simpa using ren_fwd_agree_cmp d op hop x hx m
-
-theorem ren_agree_in (d : Nat) (x : Term) (hx : (∃ n : Int, x = Term.integer n) ∨ x = Term.atom "nil") (m1 m2 : Int) :
-    ∃ r, Elixir.AshStrangler.Laws.TranslateBackwardTest.«orig/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) renL (Term.atom "in") (Term.list [Term.integer m1, Term.integer m2]) (Term.map [(Term.atom "c", x)]) = .ok r ∧
-      Elixir.AshStrangler.Laws.TranslateBackwardTest.«rewritten/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) renL (Term.atom "in") (Term.list [Term.integer m1, Term.integer m2]) (Term.map [(Term.atom "c", x)]) = .ok r := by
-  simp only [Elixir.AshStrangler.Laws.TranslateBackwardTest.«orig/4», Elixir.AshStrangler.Laws.TranslateBackwardTest.«rewritten/4»]
-  simp only [plan_ren2 d m1 m2]
-  simp [Elixir.AshStrangler.Laws.TranslateBackwardTest.«cmp/3», ren_fwdkey, ren_update, ren_is_map, Lynx.Except.tryWith_ok]
-  simpa using ren_fwd_agree_in d x hx m1 m2
 
 theorem neg_agree_cmp (d : Nat) (op : String) (hop : op = "==" ∨ op = "!=") (x v : String) (hx : x = "true" ∨ x = "false" ∨ x = "nil") (hv : v = "true" ∨ v = "false") :
     ∃ r, Elixir.AshStrangler.Laws.TranslateBackwardTest.«orig/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) negL (Term.atom op) (Term.atom v) (Term.map [(Term.atom "c", Term.atom x)]) = .ok r ∧
@@ -526,5 +492,157 @@ theorem junction_and (d : Nat) (x y : String) (hx : x = "true" ∨ x = "false" �
 theorem junction_or (d : Nat) (x y : String) (hx : x = "true" ∨ x = "false" ∨ x = "nil") (hy : y = "true" ∨ y = "false" ∨ y = "nil") :
     Elixir.AshStrangler.Laws.TranslateBackwardTest.«junction/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (Term.atom "or") (Term.atom x) (Term.atom y) = .ok (Term.atom (or3S x y)) := by
   rcases hx with rfl | rfl | rfl <;> rcases hy with rfl | rfl | rfl <;> rfl
+
+
+theorem ren_putNG (d : Nat) (v : Term) (hv : Elixir.AshStrangler.Scalar.Plain v) :
+    Elixir.AshStrangler.Eval.«put/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 12)) renL (Term.map [(Term.atom "a", v)]) optsN = .ok (Term.tuple #[Term.atom "ok", Term.list [Term.tuple #[Term.atom "c", v]]]) := by
+  simp (config := {maxSteps := 600000}) [renL, Elixir.AshStrangler.Lens.«negate_lens/1», Elixir.AshStrangler.Lens.«rename_lens/1», Elixir.AshStrangler.Lens.«affine_lens/1», Elixir.AshStrangler.Lens.«decode_lens/2», Elixir.AshStrangler.Lens.«map_lens_struct/7», Elixir.AshStrangler.Lens.«classify/1», Elixir.AshStrangler.Lens.«not_expr/1», Elixir.AshStrangler.Lens.«call/3», Elixir.AshStrangler.Lens.«column_ref/1», Elixir.AshStrangler.Lens.«attr_ref/1», Lynx.Term.getMapKeys,
+    Elixir.AshStrangler.Eval.«forward/3», Elixir.AshStrangler.Eval.«put/3», Elixir.Enum.«find_value/2», Elixir.Enum.«find_value/3», Elixir.Keyword.«get_lazy/3», Elixir.Enum.«find_value_list/3», Elixir.AshStrangler.Eval.«context/2», Erlang.erlang.«is_function/2», Erlang.erlang.«is_atom/1», Erlang.erlang.«is_list/1», Erlang.erlang.«=:=/2», Erlang.lists.«keyfind/3», Lynx.Except.andAlso, Lynx.Except.orElse,
+    eval_succ, Elixir.AshStrangler.Eval.«eval/2», Lynx.Dispatcher.step, Elixir.AshStrangler.Eval.«not3/1», Erlang.erlang.«not/1»,
+    Elixir.AshStrangler.Eval.«-forward/3-fun-0-/2», Elixir.AshStrangler.Eval.«-forward/3-fun-1-/2», Elixir.AshStrangler.Eval.«-put/3-fun-0-/2», Elixir.AshStrangler.Eval.«-put/3-fun-1-/2», Elixir.AshStrangler.Scalar.fetch_plain _ _ _ hv, Elixir.Keyword.«get/2», Elixir.Keyword.«get/3», Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2», Lynx.Term.mapLookup, Lynx.Term.mapPut, Lynx.Except.tryWith_ok, Lynx.Except.tryWith_error, Erlang.maps.«find/2», Erlang.maps.«put/3», Elixir.Map.«get/2», Elixir.Map.«get/3», Erlang.erlang.«==/2», Erlang.erlang.«/=/2», arith_mul, arith_add, arith_sub, Elixir.AshStrangler.Eval.«-eval/2-fun-7-/3», Elixir.AshStrangler.Eval.«-eval/2-fun-8-/2», Elixir.AshStrangler.Eval.«-eval/2-fun-9-/2», Elixir.AshStrangler.Eval.«-eval/2-fun-4-/3», Elixir.AshStrangler.Eval.«compare/3», Elixir.AshStrangler.Eval.«normalize/1», Elixir.AshStrangler.Eval.«order/2», Elixir.Enum.«find_value/3», Elixir.Enum.«find_value_list/3», Lynx.Term.list, arith_mul, arith_add, arith_sub, arith_nl, Lynx.Term.list, scT, refT, notT, callT, optsN, optsP]
+
+
+theorem plan_ren1 (d : Nat) (op : String) (hop : op = "==" ∨ op = "!=") (v : Term) (hv : Elixir.AshStrangler.Scalar.Sc v) (hvn : v ≠ Term.atom "nil") :
+    Elixir.AshStrangler.Translate.Backward.«plan/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) renL (Term.atom op) v
+      = .ok (Term.tuple #[Term.atom "ok", Term.atom "c", v]) := by
+  have hp := Elixir.AshStrangler.Scalar.plain_of_sc hv
+  rcases hop with rfl | rfl <;> rcases hv with ⟨n, rfl⟩ | ⟨s, rfl⟩ | ⟨b, w, rfl⟩ <;> simp (config := {maxSteps := 600000}) [ren_attr, ren_keys, ren_putNG _ _ hp, hvn, Elixir.AshStrangler.Translate.Backward.«plan/3», Elixir.AshStrangler.Translate.Backward.«rewritable?/3», Elixir.AshStrangler.Translate.Backward.«distinct_modern?/1», Elixir.AshStrangler.Translate.Backward.«modern_in?/2», Lynx.Except.guard, Erlang.erlang.«==/2», sc_args, eqeq_int_self, Elixir.AshStrangler.Translate.Backward.«encode_all/3», Lynx.Term.isMember, Elixir.Enum.«reduce_while/3», Elixir.Enumerable.«reduce/3», Elixir.Enumerable.«impl_for!/1», Elixir.Enumerable.«impl_for/1», Elixir.Enumerable.List.«reduce/3», Elixir.Enum.«reverse/1», Erlang.program.«Elixir.AshStrangler.Translate.Backward:-encode_all/3-fun-0-/2».pure, Elixir.AshStrangler.Translate.Backward.«-encode_all/3-fun-0-/4», Lynx.Term.list, Erlang.erlang.«=:=/2», Erlang.erlang.«/=/2», Erlang.erlang.«element/2», Lynx.Term.mapPutAll, Lynx.Term.mapPut, Lynx.Term.mapLookup, Erlang.erlang.«and/2», Erlang.erlang.«is_list/1», Lynx.Except.tryWith_ok, Lynx.Except.tryWith_error]
+
+
+
+theorem cmp_ok (op : String) (hop : op = "==" ∨ op = "!=") (x m : Term) (hx : Elixir.AshStrangler.Scalar.Sc x)
+    (hm : Elixir.AshStrangler.Scalar.Sc m) (hmn : m ≠ Term.atom "nil") :
+    ∃ r, Elixir.AshStrangler.Eval.«compare/3» (Term.atom op) x m = .ok r := by
+  by_cases hxn : x = Term.atom "nil"
+  · exact ⟨Term.atom "nil", by simp [hxn, Elixir.AshStrangler.Eval.«compare/3»]⟩
+  · obtain ⟨nx, hnx, hsx, -⟩ := Elixir.AshStrangler.Scalar.normalize_sc x hx
+    obtain ⟨nm, hnm, hsm, -⟩ := Elixir.AshStrangler.Scalar.normalize_sc m hm
+    obtain ⟨so, ho, -⟩ := Elixir.AshStrangler.Scalar.order_nm nx nm (Elixir.AshStrangler.Scalar.sc_nm hsx) (Elixir.AshStrangler.Scalar.sc_nm hsm)
+    rcases hop with rfl | rfl <;>
+    · simp [Elixir.AshStrangler.Eval.«compare/3», hxn, hmn, hnx, hnm, ho, Erlang.erlang.«==/2»]
+      first | exact ⟨_, rfl⟩ | skip
+
+
+
+theorem plan_ren2 (d : Nat) (a b : Term) (ha : Elixir.AshStrangler.Scalar.Sc a) (han : a ≠ Term.atom "nil")
+    (hb : Elixir.AshStrangler.Scalar.Sc b) (hbn : b ≠ Term.atom "nil") :
+    Elixir.AshStrangler.Translate.Backward.«plan/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) renL (Term.atom "in") (Term.list [a, b])
+      = .ok (Term.tuple #[Term.atom "ok", Term.atom "c", Term.list [a, b]]) := by
+  have hpa := Elixir.AshStrangler.Scalar.plain_of_sc ha
+  have hpb := Elixir.AshStrangler.Scalar.plain_of_sc hb
+  simp (config := {maxSteps := 600000}) [ren_attr, ren_keys, ren_putNG _ a hpa, ren_putNG _ b hpb, han, hbn, Elixir.AshStrangler.Translate.Backward.«plan/3», Elixir.AshStrangler.Translate.Backward.«rewritable?/3», Elixir.AshStrangler.Translate.Backward.«distinct_modern?/1», Elixir.AshStrangler.Translate.Backward.«modern_in?/2», Lynx.Except.guard, Erlang.erlang.«==/2», sc_args, eqeq_int_self, Elixir.AshStrangler.Translate.Backward.«encode_all/3», Lynx.Term.isMember, Elixir.Enum.«reduce_while/3», Elixir.Enumerable.«reduce/3», Elixir.Enumerable.«impl_for!/1», Elixir.Enumerable.«impl_for/1», Elixir.Enumerable.List.«reduce/3», Elixir.Enum.«reverse/1», Erlang.program.«Elixir.AshStrangler.Translate.Backward:-encode_all/3-fun-0-/2».pure, Elixir.AshStrangler.Translate.Backward.«-encode_all/3-fun-0-/4», Lynx.Term.list, Erlang.erlang.«=:=/2», Erlang.erlang.«/=/2», Erlang.erlang.«element/2», Lynx.Term.mapPutAll, Lynx.Term.mapPut, Lynx.Term.mapLookup, Erlang.erlang.«and/2», Erlang.erlang.«is_list/1», Lynx.Except.tryWith_ok, Lynx.Except.tryWith_error]
+
+
+
+def ctxR (x : Term) : Term := Term.map
+  [(atom "ref", Term.function Bool.false "Elixir.AshStrangler.Eval" "-forward/3-fun-1-" 1 #[Term.map [(atom "c", x)]]),
+   (atom "now", integer 0), (atom "prior", atom "nil")]
+
+theorem ren_fwd_eval (d : Nat) (X x : Term) (hX : X ≠ Term.atom "nil") (hx : Elixir.AshStrangler.Scalar.Plain x) :
+    Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (renLf X) (Term.map [(Term.atom "c", x)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0]])
+      = Elixir.AshStrangler.Eval.«eval/2» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) X (ctxR x) := by
+  simp [Elixir.AshStrangler.Eval.«forward/3», Lynx.Term.getMapKeys, renLf, renEntry, Elixir.Enum.«find_value/2», Elixir.Enum.«find_value/3», Elixir.Keyword.«get_lazy/3», Elixir.Enum.«find_value_list/3», Elixir.AshStrangler.Eval.«context/2», Erlang.erlang.«is_function/2», Erlang.erlang.«is_atom/1», Erlang.erlang.«is_list/1», Erlang.erlang.«=:=/2», Erlang.lists.«keyfind/3», Lynx.Except.andAlso, Elixir.AshStrangler.Eval.«-forward/3-fun-0-/2», Elixir.AshStrangler.Scalar.forbidden_plain _ _ hx, hX, ctxR]
+
+
+theorem ref_eval_T (d : Nat) (x : Term) (hx : Elixir.AshStrangler.Scalar.Plain x) :
+    Elixir.AshStrangler.Eval.«eval/2» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 13)) (refT "c") (ctxR x) = .ok x := by
+  simp [Elixir.AshStrangler.Scalar.eval_succ_s, Elixir.AshStrangler.Eval.«eval/2», Lynx.Dispatcher.step, Lynx.Term.getMapKeys, refT, ctxR,
+    Elixir.AshStrangler.Eval.«-forward/3-fun-1-/2», Elixir.AshStrangler.Scalar.fetch_plain _ _ _ hx]
+
+theorem ref_eval_R (d : Nat) (x : Term) (hx : Elixir.AshStrangler.Scalar.Plain x) :
+    Elixir.AshStrangler.Eval.«eval/2» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 13)) (refR "c") (ctxR x) = .ok x := by
+  simp [Elixir.AshStrangler.Scalar.eval_succ_s, Elixir.AshStrangler.Eval.«eval/2», Lynx.Dispatcher.step, Lynx.Term.getMapKeys, refR, ctxR,
+    Elixir.AshStrangler.Eval.«-forward/3-fun-1-/2», Elixir.AshStrangler.Scalar.fetch_plain _ _ _ hx]
+
+
+theorem eval_cmp (d : Nat) (op : String) (hop : op = "==" ∨ op = "!=") (L R ctx l r : Term)
+    (hL : L ≠ Term.atom "nil") (hR : R ≠ Term.atom "nil")
+    (el : Elixir.AshStrangler.Eval.«eval/2» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 13)) L ctx = .ok l)
+    (er : Elixir.AshStrangler.Eval.«eval/2» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 13)) R ctx = .ok r) :
+    Elixir.AshStrangler.Eval.«eval/2» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (cmpC op L R) ctx
+      = Elixir.AshStrangler.Eval.«compare/3» (Term.atom op) l r := by
+  rcases hop with rfl | rfl <;>
+  simp [Elixir.AshStrangler.Scalar.eval_succ_s, Elixir.AshStrangler.Eval.«eval/2», Lynx.Dispatcher.step, Lynx.Term.getMapKeys, cmpC, el, er, hL, hR]
+
+
+theorem ren_fwd_agree_cmp (d : Nat) (op : String) (hop : op = "==" ∨ op = "!=") (x m : Term)
+    (hx : Elixir.AshStrangler.Scalar.Sc x) (hm : Elixir.AshStrangler.Scalar.Sc m) (hmn : m ≠ Term.atom "nil") :
+    ∃ r, Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (renLf (cmpC op (refT "c") m)) (Term.map [(Term.atom "c", x)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0]]) = .ok r ∧
+      Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (renLf (cmpC op (refR "c") m)) (Term.map [(Term.atom "c", x)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0]]) = .ok r := by
+  obtain ⟨r, hr⟩ := cmp_ok op hop x m hx hm hmn
+  have hp := Elixir.AshStrangler.Scalar.plain_of_sc hx
+  have hl := Elixir.AshStrangler.Scalar.lit_of_sc hm
+  have hml : Elixir.AshStrangler.Eval.«eval/2» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 13)) m (ctxR x) = .ok m :=
+    Elixir.AshStrangler.Scalar.eval_lit (d + 12) m _ hl
+  refine ⟨r, ?_, ?_⟩
+  · rw [ren_fwd_eval d _ x (by simp [cmpC]) hp, eval_cmp d op hop _ _ _ x m (by simp [refT]) hmn (ref_eval_T d x hp) hml, hr]
+  · rw [ren_fwd_eval d _ x (by simp [cmpC]) hp, eval_cmp d op hop _ _ _ x m (by simp [refR]) hmn (ref_eval_R d x hp) hml, hr]
+
+
+theorem eval_in_core (d : Nat) (L m1 m2 ctx l : Term) (hL : L ≠ Term.atom "nil") (hln : l ≠ Term.atom "nil")
+    (el : Elixir.AshStrangler.Eval.«eval/2» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 13)) L ctx = .ok l)
+    (h1l : Elixir.AshStrangler.Scalar.Lit m1) (h2l : Elixir.AshStrangler.Scalar.Lit m2)
+    (s1 s2 : String) (t1 : s1 = "true" ∨ s1 = "false" ∨ s1 = "nil") (t2 : s2 = "true" ∨ s2 = "false" ∨ s2 = "nil")
+    (c1 : Elixir.AshStrangler.Eval.«compare/3» (Term.atom "==") l m1 = .ok (Term.atom s1))
+    (c2 : Elixir.AshStrangler.Eval.«compare/3» (Term.atom "==") l m2 = .ok (Term.atom s2)) :
+    Elixir.AshStrangler.Eval.«eval/2» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (cmpC "in" L (Term.list [m1, m2])) ctx
+      = .ok (Term.atom (if s1 = "true" ∨ s2 = "true" then "true" else if s1 = "nil" ∨ s2 = "nil" then "nil" else "false")) := by
+  rcases t1 with rfl | rfl | rfl <;> rcases t2 with rfl | rfl | rfl <;>
+  simp [Elixir.AshStrangler.Scalar.eval_succ_s, Elixir.AshStrangler.Eval.«eval/2», Lynx.Dispatcher.step, Lynx.Term.getMapKeys, cmpC,
+    Elixir.Enum.«map/2», Elixir.Enum.«any?/2», Elixir.Enum.«-map/2-lists^map/1-/2», Elixir.Enum.«predicate_list/3»,
+    Lynx.Except.tryWith_ok, Lynx.Except.tryWith_error, Lynx.Except.andAlso, Erlang.erlang.«/=/2», Erlang.erlang.«==/2»,
+    Elixir.AshStrangler.Eval.«-eval/2-fun-5-/1», Elixir.AshStrangler.Eval.«-eval/2-fun-6-/1»,
+    Elixir.AshStrangler.Eval.«-eval/2-fun-4-/3», Elixir.AshStrangler.Scalar.eval_lit _ _ _ h1l, Elixir.AshStrangler.Scalar.eval_lit _ _ _ h2l,
+    hL, hln, el, c1, c2, Erlang.erlang.«is_function/2», Erlang.erlang.«not/1»]
+
+theorem eval_in_nil (d : Nat) (L m1 m2 ctx : Term) (hL : L ≠ Term.atom "nil")
+    (el : Elixir.AshStrangler.Eval.«eval/2» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 13)) L ctx = .ok (Term.atom "nil")) :
+    Elixir.AshStrangler.Eval.«eval/2» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (cmpC "in" L (Term.list [m1, m2])) ctx = .ok (Term.atom "nil") := by
+  simp [Elixir.AshStrangler.Scalar.eval_succ_s, Elixir.AshStrangler.Eval.«eval/2», Lynx.Dispatcher.step, Lynx.Term.getMapKeys, cmpC, hL, el]
+
+
+theorem ren_fwd_agree_in (d : Nat) (x m1 m2 : Term) (hx : Elixir.AshStrangler.Scalar.Sc x)
+    (hm1 : Elixir.AshStrangler.Scalar.Sc m1) (hm1n : m1 ≠ Term.atom "nil")
+    (hm2 : Elixir.AshStrangler.Scalar.Sc m2) (hm2n : m2 ≠ Term.atom "nil") :
+    ∃ r, Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (renLf (cmpC "in" (refT "c") (Term.list [m1, m2]))) (Term.map [(Term.atom "c", x)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0]]) = .ok r ∧
+      Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (renLf (cmpC "in" (refR "c") (Term.list [m1, m2]))) (Term.map [(Term.atom "c", x)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0]]) = .ok r := by
+  have hp := Elixir.AshStrangler.Scalar.plain_of_sc hx
+  have hl1 := Elixir.AshStrangler.Scalar.lit_of_sc hm1
+  have hl2 := Elixir.AshStrangler.Scalar.lit_of_sc hm2
+  by_cases hxn : x = Term.atom "nil"
+  · subst hxn
+    refine ⟨Term.atom "nil", ?_, ?_⟩
+    · rw [ren_fwd_eval d _ _ (by simp [cmpC]) hp, eval_in_nil d _ m1 m2 _ (by simp [refT]) (ref_eval_T d _ hp)]
+    · rw [ren_fwd_eval d _ _ (by simp [cmpC]) hp, eval_in_nil d _ m1 m2 _ (by simp [refR]) (ref_eval_R d _ hp)]
+  · obtain ⟨s1, b1, c1, t1, -, -, -, -⟩ := Elixir.AshStrangler.Scalar.cmp_uni x m1 hx hxn hm1
+    obtain ⟨s2, b2, c2, t2, -, -, -, -⟩ := Elixir.AshStrangler.Scalar.cmp_uni x m2 hx hxn hm2
+    refine ⟨Term.atom (if s1 = "true" ∨ s2 = "true" then "true" else if s1 = "nil" ∨ s2 = "nil" then "nil" else "false"), ?_, ?_⟩
+    · rw [ren_fwd_eval d _ _ (by simp [cmpC]) hp, eval_in_core d _ m1 m2 _ x (by simp [refT]) hxn (ref_eval_T d x hp) hl1 hl2 s1 s2 t1 t2 c1 c2]
+    · rw [ren_fwd_eval d _ _ (by simp [cmpC]) hp, eval_in_core d _ m1 m2 _ x (by simp [refR]) hxn (ref_eval_R d x hp) hl1 hl2 s1 s2 t1 t2 c1 c2]
+
+
+theorem ren_agree_cmp (d : Nat) (op : String) (hop : op = "==" ∨ op = "!=") (x m : Term)
+    (hx : Elixir.AshStrangler.Scalar.Sc x) (hm : Elixir.AshStrangler.Scalar.Sc m) (hmn : m ≠ Term.atom "nil") :
+    ∃ r, Elixir.AshStrangler.Laws.TranslateBackwardTest.«orig/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) renL (Term.atom op) m (Term.map [(Term.atom "c", x)]) = .ok r ∧
+      Elixir.AshStrangler.Laws.TranslateBackwardTest.«rewritten/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) renL (Term.atom op) m (Term.map [(Term.atom "c", x)]) = .ok r := by
+  simp [Elixir.AshStrangler.Laws.TranslateBackwardTest.«orig/4», Elixir.AshStrangler.Laws.TranslateBackwardTest.«rewritten/4», Elixir.AshStrangler.Laws.TranslateBackwardTest.«cmp/3», Lynx.Except.tryWith_ok, ren_fwdkey, ren_update, ren_is_map, plan_ren1 d op hop m hm hmn]
+  simpa using ren_fwd_agree_cmp d op hop x m hx hm hmn
+
+theorem ren_agree_in (d : Nat) (x m1 m2 : Term) (hx : Elixir.AshStrangler.Scalar.Sc x)
+    (hm1 : Elixir.AshStrangler.Scalar.Sc m1) (hm1n : m1 ≠ Term.atom "nil")
+    (hm2 : Elixir.AshStrangler.Scalar.Sc m2) (hm2n : m2 ≠ Term.atom "nil") :
+    ∃ r, Elixir.AshStrangler.Laws.TranslateBackwardTest.«orig/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) renL (Term.atom "in") (Term.list [m1, m2]) (Term.map [(Term.atom "c", x)]) = .ok r ∧
+      Elixir.AshStrangler.Laws.TranslateBackwardTest.«rewritten/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) renL (Term.atom "in") (Term.list [m1, m2]) (Term.map [(Term.atom "c", x)]) = .ok r := by
+  simp only [Elixir.AshStrangler.Laws.TranslateBackwardTest.«orig/4», Elixir.AshStrangler.Laws.TranslateBackwardTest.«rewritten/4»]
+  simp only [plan_ren2 d m1 m2 hm1 hm1n hm2 hm2n]
+  simp [Elixir.AshStrangler.Laws.TranslateBackwardTest.«cmp/3», ren_fwdkey, ren_update, ren_is_map, Lynx.Except.tryWith_ok]
+  simpa using ren_fwd_agree_in d x m1 m2 hx hm1 hm1n hm2 hm2n
+
+
+theorem known_of_T (x : Term) (h : Elixir.AshStrangler.Laws.TranslateBackwardTest.«known?/1» x = .ok Lynx.Term.true) :
+    Elixir.AshStrangler.Scalar.Sc x ∧ x ≠ Term.atom "nil" := by
+  unfold Elixir.AshStrangler.Laws.TranslateBackwardTest.«known?/1» at h
+  obtain ⟨h1, h2⟩ := Elixir.AshStrangler.LensRT.andAlso_true _ _ h
+  exact ⟨Elixir.AshStrangler.Scalar.sc_of _ h1, Elixir.AshStrangler.Scalar.ne_nil_of _ h2⟩
 
 end Elixir.AshStrangler.TranslateRT
