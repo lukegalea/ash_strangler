@@ -969,6 +969,11 @@ pending. See [CHANGELOG.md](CHANGELOG.md).
 Issues and pull requests welcome. The suite runs against a real PostgreSQL: `mix
 test` with a server on `localhost:5432`, or set `DB_HOST` and `PGPORT`.
 
+Run `bin/install-hooks` once per clone. Git then runs `.githooks/pre-push` before every push: it
+runs `scripts/pre-ci --only push`, the static checks CI runs (compile with warnings as errors,
+format, Credo, the Spark formatter and cheat sheets, unused dependencies and the Iron Laws judge).
+CI runs its static steps from the same script, so the hook and CI check the same list.
+
 Agents operating in the repository: read AGENTS.md before changing it; it links the agent constitution.
 
 ## License
