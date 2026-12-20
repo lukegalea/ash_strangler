@@ -37,19 +37,90 @@ theorem aff_lens_eq (m k : Int) :
     Elixir.AshStrangler.Lens.«affine_lens/1» (Term.map [(Term.atom "__struct__", Term.atom "Elixir.AshStrangler.Affine"), (Term.atom "__spark_metadata__", Term.atom "nil"), (Term.atom "because", Term.atom "nil"), (Term.atom "read_only?", Term.atom "false"), (Term.atom "attribute", Term.atom "a"), (Term.atom "from", Term.atom "c"), (Term.atom "multiply", Term.integer m), (Term.atom "add", Term.integer k)]) = .ok (affL m k) := by
   simp (config := {maxSteps := 600000}) [Elixir.AshStrangler.Lens.«negate_lens/1», Elixir.AshStrangler.Lens.«rename_lens/1», Elixir.AshStrangler.Lens.«affine_lens/1», Elixir.AshStrangler.Lens.«decode_lens/2», Elixir.AshStrangler.Lens.«map_lens_struct/7», Elixir.AshStrangler.Lens.«classify/1», Elixir.AshStrangler.Lens.«not_expr/1», Elixir.AshStrangler.Lens.«call/3», Elixir.AshStrangler.Lens.«column_ref/1», Elixir.AshStrangler.Lens.«attr_ref/1», Lynx.Term.getMapKeys, Lynx.Term.list, renEntry, renL, negEntry, negL, affEntry, affL, decEntry, decL, scT, refT, notT, callT, Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2», Elixir.AshStrangler.Lens.«-decode_lens/2-fun-0-/1», Elixir.AshStrangler.Lens.«-decode_lens/2-fun-1-/1», Elixir.AshStrangler.Lens.«call/2», Erlang.erlang.«is_function/2», Lynx.Except.tryWith_ok]
 
-theorem ren_fwd (d : Nat) (x : Term) (hx : (∃ n : Int, x = Term.integer n) ∨ x = Term.atom "nil") :
-    Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 12)) renL (Term.map [(Term.atom "c", x)]) optsT = .ok x := by
-  rcases hx with ⟨n, rfl⟩ | rfl <;> simp (config := {maxSteps := 600000}) [renL, Elixir.AshStrangler.Lens.«negate_lens/1», Elixir.AshStrangler.Lens.«rename_lens/1», Elixir.AshStrangler.Lens.«affine_lens/1», Elixir.AshStrangler.Lens.«decode_lens/2», Elixir.AshStrangler.Lens.«map_lens_struct/7», Elixir.AshStrangler.Lens.«classify/1», Elixir.AshStrangler.Lens.«not_expr/1», Elixir.AshStrangler.Lens.«call/3», Elixir.AshStrangler.Lens.«column_ref/1», Elixir.AshStrangler.Lens.«attr_ref/1», Lynx.Term.getMapKeys,
-    Elixir.AshStrangler.Eval.«forward/3», Elixir.AshStrangler.Eval.«put/3», Elixir.Enum.«find_value/2», Elixir.Enum.«find_value/3», Elixir.Keyword.«get_lazy/3», Elixir.Enum.«find_value_list/3», Elixir.AshStrangler.Eval.«context/2», Erlang.erlang.«is_function/2», Erlang.erlang.«is_atom/1», Erlang.erlang.«is_list/1», Erlang.erlang.«=:=/2», Erlang.lists.«keyfind/3», Lynx.Except.andAlso, Lynx.Except.orElse,
-    eval_succ, Elixir.AshStrangler.Eval.«eval/2», Lynx.Dispatcher.step, Elixir.AshStrangler.Eval.«not3/1», Erlang.erlang.«not/1»,
-    Elixir.AshStrangler.Eval.«-forward/3-fun-0-/2», Elixir.AshStrangler.Eval.«-forward/3-fun-1-/2», Elixir.AshStrangler.Eval.«-put/3-fun-0-/2», Elixir.AshStrangler.Eval.«-put/3-fun-1-/2», Elixir.AshStrangler.Eval.«forbidden/2», Elixir.AshStrangler.Eval.«fetch!/2», Elixir.Keyword.«get/2», Elixir.Keyword.«get/3», Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2», Lynx.Term.mapLookup, Lynx.Term.mapPut, Lynx.Except.tryWith_ok, Lynx.Except.tryWith_error, Erlang.maps.«find/2», Erlang.maps.«put/3», Elixir.Map.«get/2», Elixir.Map.«get/3», Erlang.erlang.«==/2», Erlang.erlang.«/=/2», arith_mul, arith_add, arith_sub, Elixir.AshStrangler.Eval.«-eval/2-fun-7-/3», Elixir.AshStrangler.Eval.«-eval/2-fun-8-/2», Elixir.AshStrangler.Eval.«-eval/2-fun-9-/2», Elixir.AshStrangler.Eval.«-eval/2-fun-4-/3», Elixir.AshStrangler.Eval.«compare/3», Elixir.AshStrangler.Eval.«normalize/1», Elixir.AshStrangler.Eval.«order/2», Elixir.Enum.«find_value/3», Elixir.Enum.«find_value_list/3», Lynx.Term.list, arith_mul, arith_add, arith_sub, arith_nl, Lynx.Term.list, scT, refT, notT, callT, optsT, optsP]
+def Plain (x : Term) : Prop :=
+  Lynx.Term.getMapKeys [Term.atom "__struct__"] x ≠ [Term.atom "Elixir.Ash.NotLoaded"] ∧
+  Lynx.Term.getMapKeys [Term.atom "__struct__"] x ≠ [Term.atom "Elixir.Ash.ForbiddenField"]
 
-theorem ren_put (d : Nat) (opts v : Term) (hv : (∃ n : Int, v = Term.integer n) ∨ v = Term.atom "nil") (ho : opts = optsT ∨ ∃ P, opts = optsP P) :
-    Elixir.AshStrangler.Eval.«put/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 12)) renL (Term.map [(Term.atom "a", v)]) opts = .ok (Term.tuple #[Term.atom "ok", Term.list [Term.tuple #[Term.atom "c", v]]]) := by
-  rcases ho with rfl | ⟨P, rfl⟩ <;> rcases hv with ⟨n, rfl⟩ | rfl <;> simp (config := {maxSteps := 600000}) [renL, Elixir.AshStrangler.Lens.«negate_lens/1», Elixir.AshStrangler.Lens.«rename_lens/1», Elixir.AshStrangler.Lens.«affine_lens/1», Elixir.AshStrangler.Lens.«decode_lens/2», Elixir.AshStrangler.Lens.«map_lens_struct/7», Elixir.AshStrangler.Lens.«classify/1», Elixir.AshStrangler.Lens.«not_expr/1», Elixir.AshStrangler.Lens.«call/3», Elixir.AshStrangler.Lens.«column_ref/1», Elixir.AshStrangler.Lens.«attr_ref/1», Lynx.Term.getMapKeys,
+theorem fetch_plain (D : Lynx.Dispatcher) (name : String) (x : Term) (hx : Plain x) :
+    Elixir.AshStrangler.Eval.«fetch!/2» D (Term.map [(Term.atom name, x)]) (Term.tuple #[Term.nil, Term.atom name]) = .ok x := by
+  obtain ⟨h1, h2⟩ := hx
+  simp [Elixir.AshStrangler.Eval.«fetch!/2», Erlang.maps.«find/2», Lynx.Term.mapLookup]
+
+
+theorem forbidden_plain (name : String) (x : Term) (hx : Plain x) :
+    Elixir.AshStrangler.Eval.«forbidden/2» (Term.map [(Term.atom name, x)]) (Term.tuple #[Term.nil, Term.atom name]) = .ok (Term.atom "nil") := by
+  obtain ⟨h1, h2⟩ := hx
+  simp [Elixir.AshStrangler.Eval.«forbidden/2», Elixir.Map.«get/2», Elixir.Map.«get/3», Erlang.maps.«find/2», Lynx.Term.mapLookup, Lynx.Term.getMapKeys_single]
+
+theorem ee_atom (g : Term) (s : String) : Lynx.Term.equalExact (g.fuel (Term.atom s)) g (Term.atom s) = Bool.true ↔ g = Term.atom s := by
+  rw [Lynx.Term.equalExact_iff]
+  cases g <;> simp [Lynx.Term.compareExact_eq_atom]
+
+theorem plain_of (x : Term)
+    (h : (do
+      let k ←
+        (fun {lynxValue : Type}
+            (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+            (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+          lynxBody lynxNext)
+        (fun lynxMatchNext =>
+          match (generalizing := false) x with
+          | lynxMap88 =>
+            match (Lynx.Term.getMapKeys [Lynx.Term.atom "__struct__"] lynxMap88) with
+            | [g] =>
+              Lynx.Except.guard (Erlang.erlang.«=:=/2» g (Lynx.Term.atom "Elixir.Ash.NotLoaded"))
+                (fun _ => pure (Lynx.Term.atom "true")) lynxMatchNext
+            | _ => lynxMatchNext ())
+        (fun (_ : Unit) =>
+          match (generalizing := false) x with
+          | _12 => pure (Lynx.Term.atom "false"))
+      (match k with
+        | Lynx.Term.atom "false" =>
+          (fun {lynxValue : Type}
+            (lynxBody : (Unit → Except Lynx.Exception lynxValue) → Except Lynx.Exception lynxValue)
+            (lynxNext : Unit → Except Lynx.Exception lynxValue) =>
+          lynxBody lynxNext)
+          (fun lynxMatchNext =>
+            match (generalizing := false) x with
+            | lynxMap110 =>
+              match (Lynx.Term.getMapKeys [Lynx.Term.atom "__struct__"] lynxMap110) with
+              | [g'] =>
+                Lynx.Except.guard
+                  (Erlang.erlang.«=:=/2» g' (Lynx.Term.atom "Elixir.Ash.ForbiddenField"))
+                  (fun _ => pure (Lynx.Term.atom "false")) lynxMatchNext
+              | _ => lynxMatchNext ())
+          (fun (_ : Unit) =>
+            match (generalizing := false) x with
+            | _15 => pure (Lynx.Term.atom "true"))
+        | Lynx.Term.atom "true" => pure (Lynx.Term.atom "false")
+        | _v_3 =>
+          Except.error
+            (Lynx.Exception.error
+              (Lynx.Term.tuple #[Lynx.Term.atom "badbool", Lynx.Term.atom "or", _v_3]))) : Except Lynx.Exception Lynx.Term)
+      = .ok Lynx.Term.true) : Plain x := by
+  unfold Plain
+  rcases hg : Lynx.Term.getMapKeys [Term.atom "__struct__"] x with _ | ⟨a, _ | ⟨b, rest⟩⟩
+  · simp
+  · by_cases h1 : a = Term.atom "Elixir.Ash.NotLoaded"
+    · simp [hg, Lynx.Except.guard, ee_atom, h1, Erlang.erlang.«=:=/2»] at h
+    · by_cases h2 : a = Term.atom "Elixir.Ash.ForbiddenField"
+      · simp [hg, Lynx.Except.guard, ee_atom, h1, h2, Erlang.erlang.«=:=/2»] at h
+      · simp [h1, h2]
+  · simp
+
+theorem ren_fwd (d : Nat) (x : Term) (hx : Plain x) :
+    Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 12)) renL (Term.map [(Term.atom "c", x)]) optsT = .ok x := by
+  simp (config := {maxSteps := 600000}) [renL, Elixir.AshStrangler.Lens.«negate_lens/1», Elixir.AshStrangler.Lens.«rename_lens/1», Elixir.AshStrangler.Lens.«affine_lens/1», Elixir.AshStrangler.Lens.«decode_lens/2», Elixir.AshStrangler.Lens.«map_lens_struct/7», Elixir.AshStrangler.Lens.«classify/1», Elixir.AshStrangler.Lens.«not_expr/1», Elixir.AshStrangler.Lens.«call/3», Elixir.AshStrangler.Lens.«column_ref/1», Elixir.AshStrangler.Lens.«attr_ref/1», Lynx.Term.getMapKeys,
     Elixir.AshStrangler.Eval.«forward/3», Elixir.AshStrangler.Eval.«put/3», Elixir.Enum.«find_value/2», Elixir.Enum.«find_value/3», Elixir.Keyword.«get_lazy/3», Elixir.Enum.«find_value_list/3», Elixir.AshStrangler.Eval.«context/2», Erlang.erlang.«is_function/2», Erlang.erlang.«is_atom/1», Erlang.erlang.«is_list/1», Erlang.erlang.«=:=/2», Erlang.lists.«keyfind/3», Lynx.Except.andAlso, Lynx.Except.orElse,
     eval_succ, Elixir.AshStrangler.Eval.«eval/2», Lynx.Dispatcher.step, Elixir.AshStrangler.Eval.«not3/1», Erlang.erlang.«not/1»,
-    Elixir.AshStrangler.Eval.«-forward/3-fun-0-/2», Elixir.AshStrangler.Eval.«-forward/3-fun-1-/2», Elixir.AshStrangler.Eval.«-put/3-fun-0-/2», Elixir.AshStrangler.Eval.«-put/3-fun-1-/2», Elixir.AshStrangler.Eval.«forbidden/2», Elixir.AshStrangler.Eval.«fetch!/2», Elixir.Keyword.«get/2», Elixir.Keyword.«get/3», Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2», Lynx.Term.mapLookup, Lynx.Term.mapPut, Lynx.Except.tryWith_ok, Lynx.Except.tryWith_error, Erlang.maps.«find/2», Erlang.maps.«put/3», Elixir.Map.«get/2», Elixir.Map.«get/3», Erlang.erlang.«==/2», Erlang.erlang.«/=/2», arith_mul, arith_add, arith_sub, Elixir.AshStrangler.Eval.«-eval/2-fun-7-/3», Elixir.AshStrangler.Eval.«-eval/2-fun-8-/2», Elixir.AshStrangler.Eval.«-eval/2-fun-9-/2», Elixir.AshStrangler.Eval.«-eval/2-fun-4-/3», Elixir.AshStrangler.Eval.«compare/3», Elixir.AshStrangler.Eval.«normalize/1», Elixir.AshStrangler.Eval.«order/2», Elixir.Enum.«find_value/3», Elixir.Enum.«find_value_list/3», Lynx.Term.list, arith_mul, arith_add, arith_sub, arith_nl, Lynx.Term.list, scT, refT, notT, callT, optsT, optsP]
+    Elixir.AshStrangler.Eval.«-forward/3-fun-0-/2», Elixir.AshStrangler.Eval.«-forward/3-fun-1-/2», Elixir.AshStrangler.Eval.«-put/3-fun-0-/2», Elixir.AshStrangler.Eval.«-put/3-fun-1-/2», fetch_plain _ _ _ hx, forbidden_plain _ _ hx, Elixir.Keyword.«get/2», Elixir.Keyword.«get/3», Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2», Lynx.Term.mapLookup, Lynx.Term.mapPut, Lynx.Except.tryWith_ok, Lynx.Except.tryWith_error, Erlang.maps.«find/2», Erlang.maps.«put/3», Elixir.Map.«get/2», Elixir.Map.«get/3», Erlang.erlang.«==/2», Erlang.erlang.«/=/2», arith_mul, arith_add, arith_sub, Elixir.AshStrangler.Eval.«-eval/2-fun-7-/3», Elixir.AshStrangler.Eval.«-eval/2-fun-8-/2», Elixir.AshStrangler.Eval.«-eval/2-fun-9-/2», Elixir.AshStrangler.Eval.«-eval/2-fun-4-/3», Elixir.AshStrangler.Eval.«compare/3», Elixir.AshStrangler.Eval.«normalize/1», Elixir.AshStrangler.Eval.«order/2», Elixir.Enum.«find_value/3», Elixir.Enum.«find_value_list/3», Lynx.Term.list, arith_mul, arith_add, arith_sub, arith_nl, Lynx.Term.list, scT, refT, notT, callT, optsT, optsP]
+
+theorem ren_put (d : Nat) (opts v : Term) (hv : Plain v) (ho : opts = optsT ∨ ∃ P, opts = optsP P) :
+    Elixir.AshStrangler.Eval.«put/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 12)) renL (Term.map [(Term.atom "a", v)]) opts = .ok (Term.tuple #[Term.atom "ok", Term.list [Term.tuple #[Term.atom "c", v]]]) := by
+  rcases ho with rfl | ⟨P, rfl⟩ <;> simp (config := {maxSteps := 600000}) [renL, Elixir.AshStrangler.Lens.«negate_lens/1», Elixir.AshStrangler.Lens.«rename_lens/1», Elixir.AshStrangler.Lens.«affine_lens/1», Elixir.AshStrangler.Lens.«decode_lens/2», Elixir.AshStrangler.Lens.«map_lens_struct/7», Elixir.AshStrangler.Lens.«classify/1», Elixir.AshStrangler.Lens.«not_expr/1», Elixir.AshStrangler.Lens.«call/3», Elixir.AshStrangler.Lens.«column_ref/1», Elixir.AshStrangler.Lens.«attr_ref/1», Lynx.Term.getMapKeys,
+    Elixir.AshStrangler.Eval.«forward/3», Elixir.AshStrangler.Eval.«put/3», Elixir.Enum.«find_value/2», Elixir.Enum.«find_value/3», Elixir.Keyword.«get_lazy/3», Elixir.Enum.«find_value_list/3», Elixir.AshStrangler.Eval.«context/2», Erlang.erlang.«is_function/2», Erlang.erlang.«is_atom/1», Erlang.erlang.«is_list/1», Erlang.erlang.«=:=/2», Erlang.lists.«keyfind/3», Lynx.Except.andAlso, Lynx.Except.orElse,
+    eval_succ, Elixir.AshStrangler.Eval.«eval/2», Lynx.Dispatcher.step, Elixir.AshStrangler.Eval.«not3/1», Erlang.erlang.«not/1»,
+    Elixir.AshStrangler.Eval.«-forward/3-fun-0-/2», Elixir.AshStrangler.Eval.«-forward/3-fun-1-/2», Elixir.AshStrangler.Eval.«-put/3-fun-0-/2», Elixir.AshStrangler.Eval.«-put/3-fun-1-/2», fetch_plain _ _ _ hv, Elixir.Keyword.«get/2», Elixir.Keyword.«get/3», Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2», Lynx.Term.mapLookup, Lynx.Term.mapPut, Lynx.Except.tryWith_ok, Lynx.Except.tryWith_error, Erlang.maps.«find/2», Erlang.maps.«put/3», Elixir.Map.«get/2», Elixir.Map.«get/3», Erlang.erlang.«==/2», Erlang.erlang.«/=/2», arith_mul, arith_add, arith_sub, Elixir.AshStrangler.Eval.«-eval/2-fun-7-/3», Elixir.AshStrangler.Eval.«-eval/2-fun-8-/2», Elixir.AshStrangler.Eval.«-eval/2-fun-9-/2», Elixir.AshStrangler.Eval.«-eval/2-fun-4-/3», Elixir.AshStrangler.Eval.«compare/3», Elixir.AshStrangler.Eval.«normalize/1», Elixir.AshStrangler.Eval.«order/2», Elixir.Enum.«find_value/3», Elixir.Enum.«find_value_list/3», Lynx.Term.list, arith_mul, arith_add, arith_sub, arith_nl, Lynx.Term.list, scT, refT, notT, callT, optsT, optsP]
 
 theorem neg_fwd (d : Nat) (x : String) (hx : x = "true" ∨ x = "false" ∨ x = "nil") :
     Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 12)) negL (Term.map [(Term.atom "c", Term.atom x)]) optsT = .ok (Term.atom (not3S x)) := by
@@ -90,11 +161,11 @@ theorem neg_classify : Elixir.AshStrangler.Lens.«classify/1» negL = .ok (Term.
 theorem aff_classify (m k : Int) : Elixir.AshStrangler.Lens.«classify/1» (affL m k) = .ok (Term.tuple #[Term.atom "transformation", Term.list [Term.tuple #[Term.atom "invertible", Term.atom "yes"]]]) := by
   simp [Elixir.AshStrangler.Lens.«classify/1», affL, Lynx.Term.getMapKeys, Lynx.Term.list]
 
-theorem ren_put0 (d : Nat) (v : Term) (hv : (∃ n : Int, v = Term.integer n) ∨ v = Term.atom "nil") :
+theorem ren_put0 (d : Nat) (v : Term) (hv : Plain v) :
     Elixir.AshStrangler.Eval.«put/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 12)) renL (Term.map [(Term.atom "a", v)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0]]) = .ok (Term.tuple #[Term.atom "ok", Term.list [Term.tuple #[Term.atom "c", v]]]) :=
   ren_put d _ v hv (Or.inl rfl)
 
-theorem ren_putP (d : Nat) (v : Term) (hv : (∃ n : Int, v = Term.integer n) ∨ v = Term.atom "nil") (P : Term) :
+theorem ren_putP (d : Nat) (v : Term) (hv : Plain v) (P : Term) :
     Elixir.AshStrangler.Eval.«put/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 12)) renL (Term.map [(Term.atom "a", v)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0], Term.tuple #[Term.atom "prior", P]]) = .ok (Term.tuple #[Term.atom "ok", Term.list [Term.tuple #[Term.atom "c", v]]]) :=
   ren_put d _ v hv (Or.inr ⟨P, rfl⟩)
 
@@ -114,7 +185,7 @@ theorem aff_putP (d : Nat) (m k : Int) (hm : m ≠ 0) (v : Term) (hv : (∃ n : 
     Elixir.AshStrangler.Eval.«put/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 12)) (affL m k) (Term.map [(Term.atom "a", v)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0], Term.tuple #[Term.atom "prior", P]]) = .ok (Term.tuple #[Term.atom "ok", Term.list [Term.tuple #[Term.atom "c", (match v with | Term.integer n => Term.integer ((n - k).tdiv m) | _ => Term.atom "nil")]]]) :=
   aff_put d m k hm _ v hv (Or.inr ⟨P, rfl⟩)
 
-theorem ren_fwd0 (d : Nat) (x : Term) (hx : (∃ n : Int, x = Term.integer n) ∨ x = Term.atom "nil") :
+theorem ren_fwd0 (d : Nat) (x : Term) (hx : Plain x) :
     Elixir.AshStrangler.Eval.«forward/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 12)) renL (Term.map [(Term.atom "c", x)]) (Term.list [Term.tuple #[Term.atom "now", Term.integer 0]]) = .ok x :=
   ren_fwd d x hx
 
