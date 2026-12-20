@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 Luke Galea
+#
+# SPDX-License-Identifier: MIT
+
+# The pull-request checks: the static list (scripts/pre-ci) and the tests on one
+# toolchain with Postgres, plus the Iron Laws judge. elixir.yml calls this file
+# on push to main, on tags and weekly, beside the full ash-ci matrix and the laws.
+name: Lean CI
+on:
+  pull_request:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request supersedes the run in progress.
+concurrency:
+  group: lean-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # test_helper.exs provisions its own database on localhost:5432 as postgres.
+  # postgres:16 ships the uuid-ossp and citext modules the fixture schema needs.
+  lib:
+    uses: lukegalea/ci-kit/.github/workflows/elixir-lib.yml@v1
+    with:
+      postgres: true
+      postgres-image: postgres:16
+      pre-ci-script: scripts/pre-ci
+
+  # The deterministic Iron Laws judge (`mix ash_agent.laws`, from the dev-only
+  # ash_agent_tools) over lib/, at its default `likely` tier. Hits that existed
+  # when the gate was added are listed in scripts/iron-laws.baseline.json; a new
+  # hit fails, and so does a baseline entry that no longer fires.
+  iron-laws:
+    name: Iron laws judge
+    runs-on: ubuntu-latest
+    env:
+      MIX_ENV: dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27.3.4"
+          elixir-version: "1.20.4"
+      - run: mix deps.get
+      - run: scripts/iron-laws.sh tree
+
+  # The only required check. A suite that was skipped, failed or cancelled turns it red.
+  gate:
+    if: always()
+    needs: [lib, iron-laws]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -c 'map_values(.result)' <<<"$NEEDS"
+          jq -e 'all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null || {
+            echo "A suite did not succeed."
+            exit 1
+          }
