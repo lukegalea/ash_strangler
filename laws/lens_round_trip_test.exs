@@ -22,7 +22,10 @@ defmodule AshStrangler.Laws.LensRoundTripTest do
       meaning of `eval.ex`'s "it reads only the incoming attributes", and the reason these lenses
       are stateless: the one exception, `touch()` and a held column, is not among these four.
 
-  Domains. `rename`: any integer or `nil`. `negate`: `true`, `false` or `nil`. `affine`
+  Domains. `rename`: any value (`nil` included: SQL `NULL`) except an `Ash.NotLoaded` or an
+  `Ash.ForbiddenField` struct, which `forward` raises on or replaces; integers, floats, atoms,
+  text, uuids, lists, maps, `Decimal` and dates all move through unchanged, and `===` is the
+  comparison, so `1` and `1.0` are different values. `negate`: `true`, `false` or `nil`. `affine`
   (`multiply: m`, `add: k`): integers with `m != 0`; `get_put` over any integer or `nil`,
   `put_get` over `nil` or an integer `v` with `rem(v - k, m) == 0` (a value the forward map can
   produce). `decode` over a two-entry integer table `[{l1, m1}, {l2, m2}]` with `l1 != l2` and
@@ -127,32 +130,29 @@ defmodule AshStrangler.Laws.LensRoundTripTest do
     postlude(["postlude_lens_common", "postlude_lens_decode", "postlude_lens_round_trip"])
 
     law(rename_get_put(x),
-      requires: (is_integer(x) or x == nil),
+      requires: not (is_struct(x, Ash.NotLoaded) or is_struct(x, Ash.ForbiddenField)),
       ensures: case Lens.rename_lens(%AshStrangler.Map{attribute: :a, from: :c}) do
         lens ->
           Lens.classify(lens) == {:identity, invertible: :yes} and
-            Eval.put(lens, %{a: Eval.forward(lens, %{c: x}, now: 0)}, now: 0) == {:ok, [c: x]}
+            Eval.put(lens, %{a: Eval.forward(lens, %{c: x}, now: 0)}, now: 0) === {:ok, [c: x]}
       end,
       proof: ~LEAN"""
       exact ⟨12, fun depth hd => by
         obtain ⟨d, rfl⟩ : ∃ d, depth = d + 12 := ⟨depth - 12, by omega⟩
         rw [«rename_get_put:requires/1»] at requires
-        rcases Elixir.AshStrangler.LensRT.intnil_of _ requires with ⟨n, rfl⟩ | rfl
-        · have f := Elixir.AshStrangler.LensRT.ren_fwd0 d (Lynx.Term.integer n) (Or.inl ⟨n, rfl⟩)
-          have p := Elixir.AshStrangler.LensRT.ren_put0 d (Lynx.Term.integer n) (Or.inl ⟨n, rfl⟩)
-          simp [«rename_get_put:ensures/1», Elixir.AshStrangler.LensRT.ren_lens_eq, Elixir.AshStrangler.LensRT.ren_classify, f, p, Lynx.Except.andAlso]
-        · have f := Elixir.AshStrangler.LensRT.ren_fwd0 d (Lynx.Term.atom "nil") (Or.inr rfl)
-          have p := Elixir.AshStrangler.LensRT.ren_put0 d (Lynx.Term.atom "nil") (Or.inr rfl)
-          simp [«rename_get_put:ensures/1», Elixir.AshStrangler.LensRT.ren_lens_eq, Elixir.AshStrangler.LensRT.ren_classify, f, p, Lynx.Except.andAlso]
+        have hx := Elixir.AshStrangler.LensRT.plain_of _ requires
+        have f := Elixir.AshStrangler.LensRT.ren_fwd0 d x hx
+        have p := Elixir.AshStrangler.LensRT.ren_put0 d x hx
+        simp [«rename_get_put:ensures/1», Elixir.AshStrangler.LensRT.ren_lens_eq, Elixir.AshStrangler.LensRT.ren_classify, f, p, Lynx.Except.andAlso]
         ⟩
       """)
 
     law(rename_put_get(v),
-      requires: (is_integer(v) or v == nil),
+      requires: not (is_struct(v, Ash.NotLoaded) or is_struct(v, Ash.ForbiddenField)),
       ensures: case Lens.rename_lens(%AshStrangler.Map{attribute: :a, from: :c}) do
         lens ->
           case Eval.put(lens, %{a: v}, now: 0) do
-            {:ok, [c: y]} -> Eval.forward(lens, %{c: y}, now: 0) == v
+            {:ok, [c: y]} -> Eval.forward(lens, %{c: y}, now: 0) === v
             _ -> false
           end
       end,
@@ -160,36 +160,28 @@ defmodule AshStrangler.Laws.LensRoundTripTest do
       exact ⟨12, fun depth hd => by
         obtain ⟨d, rfl⟩ : ∃ d, depth = d + 12 := ⟨depth - 12, by omega⟩
         rw [«rename_put_get:requires/1»] at requires
-        rcases Elixir.AshStrangler.LensRT.intnil_of _ requires with ⟨n, rfl⟩ | rfl
-        · have f := Elixir.AshStrangler.LensRT.ren_fwd0 d (Lynx.Term.integer n) (Or.inl ⟨n, rfl⟩)
-          have p := Elixir.AshStrangler.LensRT.ren_put0 d (Lynx.Term.integer n) (Or.inl ⟨n, rfl⟩)
-          simp [«rename_put_get:ensures/1», Elixir.AshStrangler.LensRT.ren_lens_eq, f, p]
-        · have f := Elixir.AshStrangler.LensRT.ren_fwd0 d (Lynx.Term.atom "nil") (Or.inr rfl)
-          have p := Elixir.AshStrangler.LensRT.ren_put0 d (Lynx.Term.atom "nil") (Or.inr rfl)
-          simp [«rename_put_get:ensures/1», Elixir.AshStrangler.LensRT.ren_lens_eq, f, p]
+        have hv := Elixir.AshStrangler.LensRT.plain_of _ requires
+        have f := Elixir.AshStrangler.LensRT.ren_fwd0 d v hv
+        have p := Elixir.AshStrangler.LensRT.ren_put0 d v hv
+        simp [«rename_put_get:ensures/1», Elixir.AshStrangler.LensRT.ren_lens_eq, f, p]
         ⟩
       """)
 
     law(rename_put_put(v1, v2, c1),
-      requires: (is_integer(v1) or v1 == nil) and (is_integer(v2) or v2 == nil) and (is_integer(c1) or c1 == nil),
+      requires: not (is_struct(v2, Ash.NotLoaded) or is_struct(v2, Ash.ForbiddenField)),
       ensures: case Lens.rename_lens(%AshStrangler.Map{attribute: :a, from: :c}) do
         lens ->
-          Eval.put(lens, %{a: v2}, now: 0, prior: %{attributes: %{a: v1}, columns: %{c: c1}}) ==
+          Eval.put(lens, %{a: v2}, now: 0, prior: %{attributes: %{a: v1}, columns: %{c: c1}}) ===
             Eval.put(lens, %{a: v2}, now: 0)
       end,
       proof: ~LEAN"""
       exact ⟨12, fun depth hd => by
         obtain ⟨d, rfl⟩ : ∃ d, depth = d + 12 := ⟨depth - 12, by omega⟩
         rw [«rename_put_put:requires/3»] at requires
-        obtain ⟨r12, r3⟩ := Elixir.AshStrangler.LensRT.andAlso_true _ _ requires
-        obtain ⟨r1, r2⟩ := Elixir.AshStrangler.LensRT.andAlso_true _ _ r12
-        rcases Elixir.AshStrangler.LensRT.intnil_of _ r2 with ⟨n, rfl⟩ | rfl
-        · have p := Elixir.AshStrangler.LensRT.ren_put0 d (Lynx.Term.integer n) (Or.inl ⟨n, rfl⟩)
-          have q := fun P => Elixir.AshStrangler.LensRT.ren_putP d (Lynx.Term.integer n) (Or.inl ⟨n, rfl⟩) P
-          simp [«rename_put_put:ensures/3», Elixir.AshStrangler.LensRT.ren_lens_eq, p, q]
-        · have p := Elixir.AshStrangler.LensRT.ren_put0 d (Lynx.Term.atom "nil") (Or.inr rfl)
-          have q := fun P => Elixir.AshStrangler.LensRT.ren_putP d (Lynx.Term.atom "nil") (Or.inr rfl) P
-          simp [«rename_put_put:ensures/3», Elixir.AshStrangler.LensRT.ren_lens_eq, p, q]
+        have hv := Elixir.AshStrangler.LensRT.plain_of _ requires
+        have p := Elixir.AshStrangler.LensRT.ren_put0 d v2 hv
+        have q := fun P => Elixir.AshStrangler.LensRT.ren_putP d v2 hv P
+        simp [«rename_put_put:ensures/3», Elixir.AshStrangler.LensRT.ren_lens_eq, p, q]
         ⟩
       """)
 
