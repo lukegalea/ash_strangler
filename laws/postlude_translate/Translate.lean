@@ -9,6 +9,7 @@ public import Elixir.AshStrangler.Lens
 public import Elixir.AshStrangler.Translate.Backward
 public import Erlang.program
 public import LensCommon
+public import LensDecode
 public import LensRoundTrip
 @[expose] public section
 

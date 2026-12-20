@@ -175,7 +175,7 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
     cutoff Elixir.Ash.Resource.Info
     cutoff Elixir.Spark
 
-    postlude(["postlude_lens_common", "postlude_lens_round_trip", "postlude_translate"])
+    postlude(["postlude_lens_common", "postlude_lens_decode", "postlude_lens_round_trip", "postlude_translate"])
 
     law(rename_exact(v1, v2, x),
       requires: is_integer(v1) and is_integer(v2) and (is_integer(x) or x == nil),

@@ -30,10 +30,10 @@ defmodule AshStrangler.Laws.LensRoundTripTest do
   decode domains are written with `===`, so a float that is `==` to an entry is not in them.
   `nil` is SQL `NULL` and passes through every combinator.
 
-  How it is proved. `postlude_lens_round_trip/LensRoundTrip.lean` states, for each combinator,
-  the lens term the constructor returns (so a change to a constructor's output, or to the
-  evaluator's meaning of any node these lenses use, fails this group until the statement is
-  redone), and proves `forward` and `put` over that term: `eval/2` is unfolded one dispatcher
+  How it is proved. `postlude_lens_round_trip/LensRoundTrip.lean` (and
+  `postlude_lens_decode/LensDecode.lean` for `decode`) states, for each combinator, the lens term
+  the constructor returns (so a change to a constructor's output, or to the evaluator's meaning
+  of any node these lenses use, fails this group until the statement is redone), and proves `forward` and `put` over that term: `eval/2` is unfolded one dispatcher
   level per call; `affine` uses truncating integer division, as `eval.ex` does, so
   `(n*m + k - k) / m == n` by `Int.mul_tdiv_cancel` and the other direction by
   `Int.tdiv_mul_cancel`. The `requires:` of each law is read back into the terms it admits.
@@ -124,7 +124,7 @@ defmodule AshStrangler.Laws.LensRoundTripTest do
     cutoff Elixir.Ash.Resource.Info
     cutoff Elixir.Spark
 
-    postlude(["postlude_lens_common", "postlude_lens_round_trip"])
+    postlude(["postlude_lens_common", "postlude_lens_decode", "postlude_lens_round_trip"])
 
     law(rename_get_put(x),
       requires: (is_integer(x) or x == nil),
