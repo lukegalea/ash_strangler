@@ -2,19 +2,55 @@
 #
 # SPDX-License-Identifier: MIT
 
+# The full CI: on push to main, on tags (releases) and weekly. Pull requests run
+# lean.yml instead, which this workflow also calls, so a main run checks
+# everything a pull request does plus the ash-ci matrix and the laws.
+#
+# A push to main whose git tree a green run of this workflow already tested is
+# skipped (lukegalea/ci-kit tree-dedupe). Lean pull-request runs never vouch:
+# they are runs of another workflow.
 name: CI
 on:
   push:
     tags:
       - "v*"
     branches: [main]
-  pull_request:
-    branches: [main]
+  schedule:
+    - cron: "41 6 * * 1"
   workflow_call:
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
+  route:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # tree-dedupe reads earlier runs
+    outputs:
+      skip: ${{ steps.dedupe.outputs.skip }}
+      vouching-run: ${{ steps.dedupe.outputs.vouching-run }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: dedupe
+        uses: lukegalea/ci-kit/tree-dedupe@v1
+        with:
+          jobs-required: |
+            ash-ci / mix test
+            ash-ci / MIX_ENV=test mix.compile
+            ash-ci / mix format --check-formatted
+            ash-ci / mix credo --strict
+            ash-ci / mix dialyzer
+            lean
+
+  lean:
+    needs: route
+    if: ${{ !cancelled() && needs.route.outputs.skip != 'true' && github.event_name != 'workflow_dispatch' }}
+    uses: ./.github/workflows/lean.yml
+
   ash-ci:
-    if: github.event_name != 'workflow_dispatch'
+    needs: route
+    if: ${{ !cancelled() && needs.route.outputs.skip != 'true' && github.event_name != 'workflow_dispatch' }}
     uses: ash-project/ash/.github/workflows/ash-ci.yml@main
     # The union of what the reusable workflow's own jobs ask for:
     # `contents: write` (dependency submission, igniter upgrade commits, hex
@@ -70,25 +106,6 @@ jobs:
     secrets:
       HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
 
-  # The deterministic Iron Laws judge (`mix ash_agent.laws`, from the dev-only
-  # ash_agent_tools) over lib/, at its default `likely` tier. Hits that existed
-  # when the gate was added are listed in scripts/iron-laws.baseline.json; a new
-  # hit fails, and so does a baseline entry that no longer fires.
-  iron-laws:
-    name: Iron laws judge
-    if: github.event_name != 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    env:
-      MIX_ENV: dev
-    steps:
-      - uses: actions/checkout@v4
-      - uses: erlef/setup-beam@v1
-        with:
-          otp-version: "27.3.4"
-          elixir-version: "1.20.4"
-      - run: mix deps.get
-      - run: scripts/iron-laws.sh tree
-
   # The laws: Lynx translates the law and its callees to Lean, the kernel proves them.
   # Compiling Lynx builds Lean, so this job installs elan; the default suite needs no
   # Lean toolchain (`lynx` is `only: :laws`). Non-blocking until the laws are routine:
@@ -97,10 +114,11 @@ jobs:
   laws:
     name: laws (non-blocking)
     continue-on-error: true
-    # Not on pull requests until a hosted run is known to finish: it can hold a runner for
-    # the whole limit. Runs on pushes, tags and manual dispatch; newer same-ref runs cancel
-    # older ones.
-    if: github.event_name != 'pull_request'
+    # Not on pull requests (this workflow does not run on them) until a hosted run is known
+    # to finish: it can hold a runner for the whole limit. Runs on pushes, tags, the weekly
+    # schedule and manual dispatch; newer same-ref runs cancel older ones.
+    needs: route
+    if: ${{ !cancelled() && needs.route.outputs.skip != 'true' }}
     concurrency:
       group: laws-${{ github.ref }}
       cancel-in-progress: true
@@ -249,3 +267,23 @@ jobs:
           for f in tmp/export/*/*.ndjson; do
             lake --dir deps/lynx/Lean check --paranoid --from-export "$f" --inadvisably-no-sandbox
           done
+
+  # The aggregate of the suites above. The laws job is non-blocking and is not in it.
+  gate:
+    if: ${{ always() && github.event_name != 'workflow_dispatch' }}
+    needs: [route, lean, ash-ci]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -c 'map_values(.result)' <<<"$NEEDS"
+          if jq -e '.route.result == "success" and .route.outputs.skip == "true"
+                    and (del(.route) | all(.[]; .result == "success" or .result == "skipped"))' <<<"$NEEDS" >/dev/null; then
+            echo "Deduped: $(jq -r '.route.outputs["vouching-run"]' <<<"$NEEDS") already tested this tree."
+            exit 0
+          fi
+          jq -e 'del(.route) | all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null || {
+            echo "A suite did not succeed."
+            exit 1
+          }
