@@ -34,6 +34,12 @@ Requires Elixir 1.20 or later.
   with a hand-written earlier migration, a table the diff calls "added" still survives,
   because the down never derives a drop from the diff. Only a resource with no snapshot — a
   first install — keeps the tear-down `down`. Pinned by tests in `codegen_test.exs`.
+- **A `decode` whose domain lists a value twice is no longer reported as not total.** The
+  `GetTotal` check subtracted the table's keys from the domain with `--`, which removes one
+  occurrence per element, so a legacy column with `one_of: [:a, :a, :b]` over a table with `:a`
+  reported `:a` as missing. The three decode checks now go through
+  `Obligations.decode_verdict/3`, which keeps the domain values the table does not cover.
+  `Obligations.decode_errors?/1` says whether a verdict is one a verifier refuses on.
 - **A façade filter on a `decode`d attribute selects the rows the façade would show.**
   `Translate.filter/3` rewrote `state != :finished`, and any comparison under `not`, onto
   the source column, so a source row holding a value outside the decode table (read as

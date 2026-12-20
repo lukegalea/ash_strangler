@@ -187,17 +187,92 @@ defmodule AshStrangler.Obligations do
   defp decode_obligations(%Decode{} = entry, context) do
     legacy_values = one_of(context.twin, entry.from)
     modern_values = Map.get(context.attributes, entry.attribute) |> constraint_one_of()
+    verdict = decode_verdict(Enum.to_list(entry.values), legacy_values, modern_values)
 
     Enum.reject(
       [
-        get_total(entry, legacy_values, context),
-        put_total(entry, modern_values),
-        put_get(entry),
+        get_total(entry, verdict.get_total, legacy_values, context),
+        put_total(entry, verdict.put_total, modern_values),
+        put_get(entry, verdict.put_get),
         type_agreement(entry, context)
       ],
       &is_nil/1
     )
   end
+
+  @typedoc """
+  What the three checks of a `decode` decide, as data.
+
+  `:unbounded` means the attribute or column has no enumerable domain, so the check could not be
+  made. `{:missing, values}` lists the domain values the table does not cover, in domain order.
+  `{:collisions, groups}` lists each modern value that two or more legacy values decode to, with
+  those legacy values in table order.
+  """
+  @type decode_verdict() :: %{
+          get_total: :ok | :unbounded | {:missing, [term()]},
+          put_total: :ok | :unbounded | {:missing, [term()]},
+          put_get: :ok | {:collisions, [{term(), [term()]}]}
+        }
+
+  @doc """
+  The three checks of a `decode`, over plain data: its table as `{legacy, modern}` pairs, the
+  legacy column's domain and the attribute's domain (each a list, or `nil` when it has no
+  enumerable domain).
+
+    * `get_total`: every legacy value in the domain is a key of the table.
+    * `put_total`: every modern value in the domain is a value of the table.
+    * `put_get`: no two legacy values decode to the same modern value, so the table inverts.
+
+  Values compare with `===`: `1` and `1.0` are different values.
+  """
+  @spec decode_verdict([{term(), term()}], [term()] | nil, [term()] | nil) :: decode_verdict()
+  def decode_verdict(pairs, legacy_domain, modern_domain) do
+    %{
+      get_total: covered(legacy_domain, Enum.map(pairs, &elem(&1, 0))),
+      put_total: covered(modern_domain, Enum.map(pairs, &elem(&1, 1))),
+      put_get: collisions(pairs)
+    }
+  end
+
+  @doc """
+  Whether a verdict holds anything a verifier refuses on: a domain value the table does not cover
+  (an unbounded legacy domain is a warning, measured against the data), an unbounded attribute, or
+  a table that does not invert.
+  """
+  @spec decode_errors?(decode_verdict()) :: boolean()
+  def decode_errors?(%{get_total: get_total, put_total: put_total, put_get: put_get}),
+    do: match?({:missing, _}, get_total) or put_total != :ok or put_get != :ok
+
+  defp covered(nil, _table_values), do: :unbounded
+
+  defp covered(domain, table_values) do
+    case Enum.reject(domain, &(&1 in table_values)) do
+      [] -> :ok
+      missing -> {:missing, missing}
+    end
+  end
+
+  defp collisions(pairs) do
+    case Enum.filter(group_by_modern(pairs, []), fn {_modern, legacy} -> length(legacy) > 1 end) do
+      [] -> :ok
+      groups -> {:collisions, groups}
+    end
+  end
+
+  # The legacy values of each modern value, groups in order of first appearance and legacy values
+  # in table order.
+  defp group_by_modern([], groups), do: groups
+
+  defp group_by_modern([{legacy, modern} | rest], groups),
+    do: group_by_modern(rest, add_legacy(groups, modern, legacy))
+
+  defp add_legacy([], modern, legacy), do: [{modern, [legacy]}]
+
+  defp add_legacy([{modern, legacy_values} | groups], modern, legacy),
+    do: [{modern, legacy_values ++ [legacy]} | groups]
+
+  defp add_legacy([group | groups], modern, legacy),
+    do: [group | add_legacy(groups, modern, legacy)]
 
   # GetTotal: every value the legacy column can hold must decode to something.
   #
@@ -205,7 +280,9 @@ defmodule AshStrangler.Obligations do
   # `passive | pending | active | suspended | deleted`; a table listing only
   # `active` and `suspended` cannot produce an attribute value for the other three,
   # and 0.1's `CASE ... ELSE 1 END` hid that by producing a *wrong* one.
-  defp get_total(%Decode{} = entry, nil, context) do
+  defp get_total(_entry, :ok, _legacy_values, _context), do: nil
+
+  defp get_total(%Decode{} = entry, :unbounded, _legacy_values, context) do
     %{
       obligation: :GetTotal,
       attribute: entry.attribute,
@@ -229,35 +306,29 @@ defmodule AshStrangler.Obligations do
     }
   end
 
-  defp get_total(%Decode{} = entry, legacy_values, _context) do
-    case legacy_values -- Map.keys(entry.values) do
-      [] ->
-        nil
+  defp get_total(%Decode{} = entry, {:missing, missing}, legacy_values, _context) do
+    %{
+      obligation: :GetTotal,
+      attribute: entry.attribute,
+      severity: :error,
+      message: """
+      `decode #{inspect(entry.attribute)}, from: #{inspect(entry.from)}` is not total.
 
-      missing ->
-        %{
-          obligation: :GetTotal,
-          attribute: entry.attribute,
-          severity: :error,
-          message: """
-          `decode #{inspect(entry.attribute)}, from: #{inspect(entry.from)}` is not total.
+      The twin says #{inspect(entry.from)} ranges over #{inspect(legacy_values)}, and the
+      `values:` table has no entry for:
 
-          The twin says #{inspect(entry.from)} ranges over #{inspect(legacy_values)}, and the
-          `values:` table has no entry for:
+        #{Enum.map_join(missing, "\n  ", &inspect/1)}
 
-            #{Enum.map_join(missing, "\n  ", &inspect/1)}
+      A legacy row holding one of those has no attribute value to project to. The
+      tempting fix -- a catch-all `ELSE` -- is exactly the bug this obligation
+      exists to refuse: it produces a value that is *wrong* rather than absent,
+      and then writes that wrong value back. Reading a #{inspect(List.first(missing))}
+      row and saving it unchanged would rewrite it.
 
-          A legacy row holding one of those has no attribute value to project to. The
-          tempting fix -- a catch-all `ELSE` -- is exactly the bug this obligation
-          exists to refuse: it produces a value that is *wrong* rather than absent,
-          and then writes that wrong value back. Reading a #{inspect(List.first(missing))}
-          row and saving it unchanged would rewrite it.
-
-          Add an entry for each.
-          """,
-          assertion: nil
-        }
-    end
+      Add an entry for each.
+      """,
+      assertion: nil
+    }
   end
 
   # PutTotal: every value the attribute can hold must have a legacy encoding.
@@ -266,7 +337,9 @@ defmodule AshStrangler.Obligations do
   # target, so an unbounded one is itself the finding -- and an error rather than a
   # warning, because a `decode` is a declared *bijection* and a bijection onto an
   # unbounded set is not one.
-  defp put_total(%Decode{} = entry, nil) do
+  defp put_total(_entry, :ok, _modern_values), do: nil
+
+  defp put_total(%Decode{} = entry, :unbounded, _modern_values) do
     %{
       obligation: :PutTotal,
       attribute: entry.attribute,
@@ -292,72 +365,59 @@ defmodule AshStrangler.Obligations do
     }
   end
 
-  defp put_total(%Decode{} = entry, modern_values) do
-    encodable = entry.values |> Map.values() |> MapSet.new()
+  defp put_total(%Decode{} = entry, {:missing, missing}, modern_values) do
+    %{
+      obligation: :PutTotal,
+      attribute: entry.attribute,
+      severity: :error,
+      message: """
+      `decode #{inspect(entry.attribute)}` cannot encode every value the attribute allows.
 
-    case Enum.reject(modern_values, &MapSet.member?(encodable, &1)) do
-      [] ->
-        nil
+      #{inspect(entry.attribute)} is constrained to #{inspect(modern_values)}, and the
+      `values:` table produces no legacy value for:
 
-      missing ->
-        %{
-          obligation: :PutTotal,
-          attribute: entry.attribute,
-          severity: :error,
-          message: """
-          `decode #{inspect(entry.attribute)}` cannot encode every value the attribute allows.
+        #{Enum.map_join(missing, "\n  ", &inspect/1)}
 
-          #{inspect(entry.attribute)} is constrained to #{inspect(modern_values)}, and the
-          `values:` table produces no legacy value for:
-
-            #{Enum.map_join(missing, "\n  ", &inspect/1)}
-
-          A write of one of those has nowhere to go. Either add it to the table, or
-          narrow the attribute's `one_of` so the two agree.
-          """,
-          assertion: nil
-        }
-    end
+      A write of one of those has nowhere to go. Either add it to the table, or
+      narrow the attribute's `one_of` so the two agree.
+      """,
+      assertion: nil
+    }
   end
 
   # PutGet and GetPut together. A `decode` built from a map is a bijection exactly
   # when the map is injective; if two legacy values share an attribute value, the
   # write direction has to pick one and round-tripping the other loses it.
-  defp put_get(%Decode{} = entry) do
-    entry.values
-    |> Enum.group_by(fn {_legacy, modern} -> modern end, fn {legacy, _modern} -> legacy end)
-    |> Enum.filter(fn {_modern, legacy} -> length(legacy) > 1 end)
-    |> case do
-      [] ->
-        nil
+  defp put_get(_entry, :ok), do: nil
 
-      collisions ->
-        %{
-          obligation: :PutGet,
-          attribute: entry.attribute,
-          severity: :error,
-          message: """
-          `decode #{inspect(entry.attribute)}` is not injective, so it is not a bijection.
+  defp put_get(%Decode{} = entry, {:collisions, collisions}) do
+    %{
+      obligation: :PutGet,
+      attribute: entry.attribute,
+      severity: :error,
+      message: """
+      `decode #{inspect(entry.attribute)}` is not injective, so it is not a bijection.
 
-          #{counterexample_table(entry, collisions)}
+      #{counterexample_table(entry, collisions)}
 
-          Reading one of the colliding legacy values and writing the row back unchanged
-          rewrites it to the other. That is a `PutGet` violation: forward ∘ backward is
-          not the identity.
+      Reading one of the colliding legacy values and writing the row back unchanged
+      rewrites it to the other. That is a `PutGet` violation: forward ∘ backward is
+      not the identity.
 
-          If the collapse is deliberate -- several legacy values genuinely meaning one
-          modern state -- then the mapping is not a bijection and should say so:
+      If the collapse is deliberate -- several legacy values genuinely meaning one
+      modern state -- then the mapping is not a bijection and should say so:
 
-              map #{inspect(entry.attribute)}, from: expr(...), read_only?: true, because: "..."
-          """,
-          assertion: nil
-        }
-    end
+          map #{inspect(entry.attribute)}, from: expr(...), read_only?: true, because: "..."
+      """,
+      assertion: nil
+    }
   end
 
   defp counterexample_table(_entry, collisions) do
     rows =
-      Enum.flat_map(collisions, fn {modern, legacy_values} ->
+      collisions
+      |> Enum.sort_by(fn {modern, _legacy_values} -> modern end)
+      |> Enum.flat_map(fn {modern, legacy_values} ->
         Enum.map(legacy_values, fn legacy ->
           written_back = legacy_values |> Enum.sort_by(&inspect/1) |> List.first()
 
