@@ -4,16 +4,64 @@
 #
 # SPDX-License-Identifier: MIT
 #
-# The static checks, in one list. The pull-request workflow (lean.yml) runs this
-# script in place of its own format, compile and credo steps; run it before a
-# push so CI has nothing to find. Tests and dialyzer are not in it.
+# The static checks, in one list. CI runs them from here and the pre-push hook
+# (.githooks/pre-push, installed by bin/install-hooks) runs the push subset, so
+# the two cannot drift. Tests stay with CI.
+#
+# Usage: scripts/pre-ci [--only push | STEP...]
+#
+#   no arguments  every step in `all`, in order
+#   --only push   the steps in `push`, which the pre-push hook runs
+#   STEP...       the named steps, in the order given
+#
+# Run with no arguments by the lean workflow's lib job (lukegalea/ci-kit
+# elixir-lib, .github/workflows/lean.yml), which then runs the tests; its
+# iron-laws job runs that step by name.
 set -euo pipefail
-export MIX_ENV="${MIX_ENV:-test}"
+cd "$(dirname "$0")/.."
+export MIX_ENV=test
 
 # Compile first: the Spark formatter plugin loads the compiled extensions.
-mix compile --warnings-as-errors
-mix format --check-formatted
-mix credo --strict
-mix spark.formatter --check
-mix spark.cheat_sheets --check
-mix deps.unlock --check-unused
+all=(compile format credo spark-formatter cheat-sheets unused-deps)
+push=("${all[@]}" iron-laws)
+
+step() {
+  case "$1" in
+    compile) mix compile --warnings-as-errors ;;
+    format) mix format --check-formatted ;;
+    credo) mix credo --strict ;;
+    spark-formatter) mix spark.formatter --check ;;
+    cheat-sheets) mix spark.cheat_sheets --check ;;
+    unused-deps) mix deps.unlock --check-unused ;;
+    # Runs under MIX_ENV=dev itself: ash_agent_tools is a dev-only dependency.
+    iron-laws) scripts/iron-laws.sh tree ;;
+    *)
+      echo "scripts/pre-ci: no step named '$1'" >&2
+      return 2
+      ;;
+  esac
+}
+
+usage() {
+  echo "usage: scripts/pre-ci [--only push | STEP...]" >&2
+  exit 2
+}
+
+case "${1:-}" in
+  "") set -- "${all[@]}" ;;
+  --only)
+    { [ "${2:-}" = push ] && [ $# -eq 2 ]; } || usage
+    set -- "${push[@]}"
+    ;;
+  -*) usage ;;
+esac
+
+for name in "$@"; do
+  start=$SECONDS
+  if step "$name"; then
+    echo "pre-ci: $name ok ($((SECONDS - start))s)"
+  else
+    echo "pre-ci: $name FAILED ($((SECONDS - start))s)" >&2
+    exit 1
+  fi
+done
