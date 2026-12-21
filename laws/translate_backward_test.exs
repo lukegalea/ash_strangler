@@ -20,8 +20,10 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
 
     * `rename_exact`, `negate_exact`: `plan` encodes the literal (and a two-literal `in` list) as
       the lens's put does, for every operator, the lens is classed `:yes`, and for `==`, `!=` and
-      `in` and every row value (an integer or `NULL`; `true`, `false` or `NULL`) `orig` and
-      `rewritten` are the same three-valued value. So the rewrite is exact in every position.
+      `in` and every row value (for `rename`: an integer, an atom or a binary, or `NULL`; for
+      `negate`: `true`, `false` or `NULL`) `orig` and `rewritten` are the same three-valued value.
+      So the rewrite is exact in every position. For `rename` the literals are any integer, atom
+      or binary that is not `nil`; the evaluator compares an atom as the string it names.
     * `decode_exact`: for a two-entry integer table with distinct modern values, `plan` encodes
       for `==` and `in`, and `orig` and `rewritten` are the same three-valued value when the row's
       column holds a table value or `NULL`. For `!=` it answers `:error`: a decode is never
@@ -65,8 +67,9 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
       plus a throw; there is no model of it here.
     * That forward substitution's SQL or Ash rendering equals `Eval`'s evaluation: measured by
       the differential property test, not proved. `Translate.sort/2` is not claimed.
-    * Other table sizes, atom or text values (a real column holds atoms or strings; the laws use
-      integers), `in` lists of other lengths, duplicate literals.
+    * Other table sizes, atom or text values for `decode` and `negate` (a `decode` table over
+      atoms or text is not proved; `rename` is), floats, `Decimal`, dates, `in` lists of other
+      lengths, duplicate literals.
   """
 
   use ExUnit.Case, async: false
@@ -76,6 +79,10 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
 
   alias AshStrangler.{Eval, Lens}
   alias AshStrangler.Translate.Backward
+
+  # An integer, an atom or a binary that is not `nil`: the values a literal and a column can hold
+  # that `Eval.compare/3` orders.
+  defp known?(v), do: (is_integer(v) or is_atom(v) or is_binary(v)) and v != nil
 
   # The comparison `Translate` holds, as the expression the evaluator runs.
   defp cmp(name, left, right),
@@ -175,16 +182,16 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
     cutoff Elixir.Ash.Resource.Info
     cutoff Elixir.Spark
 
-    postlude(["postlude_lens_common", "postlude_lens_decode", "postlude_lens_round_trip", "postlude_translate"])
+    postlude(["postlude_lens_common", "postlude_lens_decode", "postlude_scalar", "postlude_lens_round_trip", "postlude_translate"])
 
     law(rename_exact(v1, v2, x),
-      requires: is_integer(v1) and is_integer(v2) and (is_integer(x) or x == nil),
+      requires: known?(v1) and known?(v2) and (x == nil or known?(x)),
       ensures: case Lens.rename_lens(%AshStrangler.Map{attribute: :a, from: :c}) do
         lens ->
           Lens.classify(lens) == {:identity, invertible: :yes} and
-            Backward.plan(lens, :==, v1) == {:ok, :c, v1} and
-            Backward.plan(lens, :!=, v1) == {:ok, :c, v1} and
-            Backward.plan(lens, :in, [v1, v2]) == {:ok, :c, [v1, v2]} and
+            Backward.plan(lens, :==, v1) === {:ok, :c, v1} and
+            Backward.plan(lens, :!=, v1) === {:ok, :c, v1} and
+            Backward.plan(lens, :in, [v1, v2]) === {:ok, :c, [v1, v2]} and
             orig(lens, :==, v1, %{c: x}) == rewritten(lens, :==, v1, %{c: x}) and
             orig(lens, :!=, v1, %{c: x}) == rewritten(lens, :!=, v1, %{c: x}) and
             orig(lens, :in, [v1, v2], %{c: x}) == rewritten(lens, :in, [v1, v2], %{c: x})
@@ -193,18 +200,26 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
       exact ⟨14, fun depth hd => by
         obtain ⟨d, rfl⟩ : ∃ d, depth = d + 14 := ⟨depth - 14, by omega⟩
         rw [«rename_exact:requires/3»] at requires
-        obtain ⟨r1, rx⟩ := Elixir.AshStrangler.LensRT.andAlso_true _ _ requires
-        obtain ⟨rv1, rv2⟩ := Elixir.AshStrangler.LensRT.andAlso_true _ _ r1
-        obtain ⟨a, rfl⟩ := Elixir.AshStrangler.LensRT.isint_of _ rv1
-        obtain ⟨b, rfl⟩ := Elixir.AshStrangler.LensRT.isint_of _ rv2
-        have hx := Elixir.AshStrangler.LensRT.intnil_of _ rx
-        obtain ⟨r1, o1, w1⟩ := Elixir.AshStrangler.TranslateRT.ren_agree_cmp d "==" (Or.inl rfl) _ hx a
-        obtain ⟨r2, o2, w2⟩ := Elixir.AshStrangler.TranslateRT.ren_agree_cmp d "!=" (Or.inr rfl) _ hx a
-        obtain ⟨r3, o3, w3⟩ := Elixir.AshStrangler.TranslateRT.ren_agree_in d _ hx a b
+        obtain ⟨r12, rx⟩ := Elixir.AshStrangler.Scalar.andAlso_true_b _ _ _ requires
+        obtain ⟨rv1, rv2⟩ := Elixir.AshStrangler.Scalar.andAlso_true_b _ _ _ r12
+        obtain ⟨h1S, h1n⟩ := Elixir.AshStrangler.TranslateRT.known_of_T _ rv1
+        obtain ⟨h2S, h2n⟩ := Elixir.AshStrangler.TranslateRT.known_of_T _ rv2
+        have hxS : Elixir.AshStrangler.Scalar.Sc x := by
+          rcases Elixir.AshStrangler.LensRT.orElse_true _ _ rx with h | ⟨_, h⟩
+          · have hx : x = Lynx.Term.atom "nil" := by
+              rw [Elixir.AshStrangler.Scalar.eq_nil x] at h
+              refine Classical.byContradiction fun hne => ?_
+              simp [hne, Lynx.Term.true] at h
+            subst hx
+            exact Or.inr (Or.inl ⟨"nil", rfl⟩)
+          · exact (Elixir.AshStrangler.TranslateRT.known_of_T _ h).1
+        obtain ⟨r1, o1, w1⟩ := Elixir.AshStrangler.TranslateRT.ren_agree_cmp d "==" (Or.inl rfl) x v1 hxS h1S h1n
+        obtain ⟨r2, o2, w2⟩ := Elixir.AshStrangler.TranslateRT.ren_agree_cmp d "!=" (Or.inr rfl) x v1 hxS h1S h1n
+        obtain ⟨r3, o3, w3⟩ := Elixir.AshStrangler.TranslateRT.ren_agree_in d x v1 v2 hxS h1S h1n h2S h2n
         simp only [Lynx.apply, «rename_exact:ensures/3»]
         simp only [Elixir.AshStrangler.LensRT.ren_lens_eq, bind, Except.bind, pure, Except.pure]
-        simp only [Elixir.AshStrangler.TranslateRT.plan_ren2 d a b]
-        simp [Elixir.AshStrangler.LensRT.ren_lens_eq, Elixir.AshStrangler.LensRT.ren_classify, Elixir.AshStrangler.TranslateRT.plan_ren1 d "==" (Or.inl rfl) a, Elixir.AshStrangler.TranslateRT.plan_ren1 d "!=" (Or.inr rfl) a, Elixir.AshStrangler.TranslateRT.plan_ren2, o1, w1, o2, w2, o3, w3, Lynx.Except.andAlso]
+        simp only [Elixir.AshStrangler.TranslateRT.plan_ren2 d v1 v2 h1S h1n h2S h2n]
+        simp [Elixir.AshStrangler.LensRT.ren_lens_eq, Elixir.AshStrangler.LensRT.ren_classify, Elixir.AshStrangler.TranslateRT.plan_ren1 d "==" (Or.inl rfl) v1 h1S h1n, Elixir.AshStrangler.TranslateRT.plan_ren1 d "!=" (Or.inr rfl) v1 h1S h1n, o1, w1, o2, w2, o3, w3, Lynx.Except.andAlso]
         ⟩
       """
     )

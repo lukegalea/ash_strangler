@@ -126,7 +126,7 @@ defmodule AshStrangler.Laws.EvalNullTest do
     cutoff Elixir.Kernel.TypespecError
     cutoff Elixir.ErlangError
 
-    postlude(["postlude_eval_null"])
+    postlude(["postlude_scalar", "postlude_eval_null"])
 
     law(and_three_valued(a, b),
       requires: (a == true or a == false or a == nil) and (b == true or b == false or b == nil),
@@ -223,7 +223,7 @@ defmodule AshStrangler.Laws.EvalNullTest do
         obtain ⟨r12, r3⟩ := Elixir.AshStrangler.EvalNull.andAlso_true _ _ requires
         obtain ⟨r1, r2⟩ := Elixir.AshStrangler.EvalNull.andAlso_true _ _ r12
         obtain ⟨sop, rfl, hop⟩ := Elixir.AshStrangler.EvalNull.op2_of _ r1
-        obtain ⟨c1, c2⟩ := Elixir.AshStrangler.EvalNull.eq_null_gen d sop hop _ (Elixir.AshStrangler.EvalNull.lit_of _ r3) (Elixir.AshStrangler.EvalNull.ne_nil_of _ r2)
+        obtain ⟨c1, c2⟩ := Elixir.AshStrangler.EvalNull.eq_null_gen d sop hop _ (Elixir.AshStrangler.EvalNull.lit_of _ r3) (Elixir.AshStrangler.Scalar.ne_nil_of _ r2)
         simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at c1 c2
         simp [«equality_null_operand:ensures/2», c1, c2, Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
         ⟩
@@ -243,7 +243,7 @@ defmodule AshStrangler.Laws.EvalNullTest do
         by_cases hxn : x = Lynx.Term.atom "nil"
         · subst hxn
           simp [«equality_literal_nil:ensures/1», c1, c2, Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
-        · simp [«equality_literal_nil:ensures/1», c1, c2, hxn, Elixir.AshStrangler.EvalNull.eq_nil, Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
+        · simp [«equality_literal_nil:ensures/1», c1, c2, hxn, Elixir.AshStrangler.Scalar.eq_nil, Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
         ⟩
       """
     )
@@ -286,24 +286,24 @@ defmodule AshStrangler.Laws.EvalNullTest do
         obtain ⟨d, rfl⟩ : ∃ d, depth = d + 8 := ⟨depth - 8, by omega⟩
         rw [«in_three_valued:requires/3»] at requires
         obtain ⟨a, b, c⟩ := Elixir.AshStrangler.EvalNull.and3_true _ _ _ requires
-        have hx := Elixir.AshStrangler.EvalNull.sc_of _ a
-        have h1 := Elixir.AshStrangler.EvalNull.sc_of _ b
-        have h2 := Elixir.AshStrangler.EvalNull.sc_of _ c
+        have hx := Elixir.AshStrangler.Scalar.sc_of _ a
+        have h1 := Elixir.AshStrangler.Scalar.sc_of _ b
+        have h2 := Elixir.AshStrangler.Scalar.sc_of _ c
         by_cases hxn : x = Lynx.Term.atom "nil"
         · subst hxn
           have core := Elixir.AshStrangler.EvalNull.in_nil d v1 v2
           simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at core
           simp [«in_three_valued:ensures/3», core, Erlang.erlang.«==/2», Erlang.erlang.«/=/2», Erlang.erlang.«not/1», Lynx.Except.andAlso, Lynx.Except.orElse]
-        · obtain ⟨nx, hnx, -, -⟩ := Elixir.AshStrangler.EvalNull.normalize_sc x hx
-          obtain ⟨n1, hn1, -, -⟩ := Elixir.AshStrangler.EvalNull.normalize_sc v1 h1
-          obtain ⟨n2, hn2, -, -⟩ := Elixir.AshStrangler.EvalNull.normalize_sc v2 h2
-          obtain ⟨s1, b1, c1, t1, e1, tb1, i1, m1⟩ := Elixir.AshStrangler.EvalNull.cmp_uni x v1 hx hxn h1
-          obtain ⟨s2, b2, c2, t2, e2, tb2, i2, m2⟩ := Elixir.AshStrangler.EvalNull.cmp_uni x v2 hx hxn h2
-          have core := Elixir.AshStrangler.EvalNull.in_core d x v1 v2 (Elixir.AshStrangler.EvalNull.lit_of_sc hx) (Elixir.AshStrangler.EvalNull.lit_of_sc h1) (Elixir.AshStrangler.EvalNull.lit_of_sc h2) hxn s1 s2 t1 t2 c1 c2
+        · obtain ⟨nx, hnx, -, -⟩ := Elixir.AshStrangler.Scalar.normalize_sc x hx
+          obtain ⟨n1, hn1, -, -⟩ := Elixir.AshStrangler.Scalar.normalize_sc v1 h1
+          obtain ⟨n2, hn2, -, -⟩ := Elixir.AshStrangler.Scalar.normalize_sc v2 h2
+          obtain ⟨s1, b1, c1, t1, e1, tb1, i1, m1⟩ := Elixir.AshStrangler.Scalar.cmp_uni x v1 hx hxn h1
+          obtain ⟨s2, b2, c2, t2, e2, tb2, i2, m2⟩ := Elixir.AshStrangler.Scalar.cmp_uni x v2 hx hxn h2
+          have core := Elixir.AshStrangler.EvalNull.in_core d x v1 v2 (Elixir.AshStrangler.Scalar.lit_of_sc hx) (Elixir.AshStrangler.Scalar.lit_of_sc h1) (Elixir.AshStrangler.Scalar.lit_of_sc h2) hxn s1 s2 t1 t2 c1 c2
           simp only [Elixir.AshStrangler.EvalNull.lensT, Elixir.AshStrangler.EvalNull.beT, Elixir.AshStrangler.EvalNull.notT, Elixir.AshStrangler.EvalNull.callT, Elixir.AshStrangler.EvalNull.nullX, Elixir.AshStrangler.EvalNull.optsT] at core
           simp only [hnx, hn1, bind, Except.bind] at e1 e2
           simp [«in_three_valued:ensures/3», core, Elixir.AshStrangler.EvalNull.norm_eq _ hx, Elixir.AshStrangler.EvalNull.norm_eq _ h1, Elixir.AshStrangler.EvalNull.norm_eq _ h2, hnx, hn1, hn2, e1, e2,
-            hxn, Elixir.AshStrangler.EvalNull.eq_nil, Lynx.Except.andAlso, Lynx.Except.orElse]
+            hxn, Elixir.AshStrangler.Scalar.eq_nil, Lynx.Except.andAlso, Lynx.Except.orElse]
           rcases t1 with rfl | rfl | rfl <;> rcases t2 with rfl | rfl | rfl <;> simp_all
         ⟩
       """
@@ -326,7 +326,7 @@ defmodule AshStrangler.Laws.EvalNullTest do
         by_cases hln : l = Lynx.Term.atom "nil"
         · subst hln
           simp [«null_coalesce:ensures/2», core, Erlang.erlang.«=:=/2», Erlang.erlang.«==/2»]
-        · simp [«null_coalesce:ensures/2», core, hln, Elixir.AshStrangler.EvalNull.eq_nil, Erlang.erlang.«=:=/2»]
+        · simp [«null_coalesce:ensures/2», core, hln, Elixir.AshStrangler.Scalar.eq_nil, Erlang.erlang.«=:=/2»]
         ⟩
       """
     )

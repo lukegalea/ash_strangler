@@ -127,7 +127,7 @@ defmodule AshStrangler.Laws.LensRoundTripTest do
     cutoff Elixir.Ash.Resource.Info
     cutoff Elixir.Spark
 
-    postlude(["postlude_lens_common", "postlude_lens_decode", "postlude_lens_round_trip"])
+    postlude(["postlude_lens_common", "postlude_lens_decode", "postlude_scalar", "postlude_lens_round_trip"])
 
     law(rename_get_put(x),
       requires: not (is_struct(x, Ash.NotLoaded) or is_struct(x, Ash.ForbiddenField)),

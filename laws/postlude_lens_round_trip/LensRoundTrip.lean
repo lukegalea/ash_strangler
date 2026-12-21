@@ -9,6 +9,7 @@ public import Elixir.AshStrangler.Lens
 public import Erlang.program
 public import LensCommon
 public import LensDecode
+public import Scalar
 @[expose] public section
 
 set_option maxHeartbeats 8000000
@@ -18,7 +19,7 @@ set_option linter.unusedVariables false
 
 namespace Elixir.AshStrangler.LensRT
 
-open Lynx Lynx.Term
+open Lynx Lynx.Term Elixir.AshStrangler.Scalar
 def renEntry : Term := Term.map [(Term.atom "__spark_metadata__", Term.atom "nil"), (Term.atom "__struct__", Term.atom "Elixir.AshStrangler.Map"), (Term.atom "attribute", Term.atom "a"), (Term.atom "because", Term.atom "nil"), (Term.atom "from", Term.atom "c"), (Term.atom "read_only?", Term.atom "false"), (Term.atom "zone", Term.atom "nil")]
 def renL : Term := Term.map [(Term.atom "__struct__", Term.atom "Elixir.AshStrangler.Lens"), (Term.atom "opaque?", Term.atom "false"), (Term.atom "read_only?", Term.atom "false"), (Term.atom "subtypes", Term.nil), (Term.atom "attribute", Term.atom "a"), (Term.atom "entry", renEntry), (Term.atom "combinator", Term.atom "rename"), (Term.atom "forward", (refT "c")), (Term.atom "writes", Term.cons (Term.tuple #[atom "c", (refT "a")]) Term.nil), (Term.atom "invertible", Term.atom "yes"), (Term.atom "type", Term.atom "identity"), (Term.atom "because", Term.atom "nil"), (Term.atom "sources", Term.cons (Term.tuple #[Term.nil, atom "c"]) Term.nil)]
 def negEntry : Term := Term.map [(Term.atom "__spark_metadata__", Term.atom "nil"), (Term.atom "__struct__", Term.atom "Elixir.AshStrangler.Negate"), (Term.atom "attribute", Term.atom "a"), (Term.atom "because", Term.atom "nil"), (Term.atom "from", Term.atom "c"), (Term.atom "read_only?", Term.atom "false")]
@@ -36,21 +37,6 @@ theorem neg_lens_eq :
 theorem aff_lens_eq (m k : Int) :
     Elixir.AshStrangler.Lens.«affine_lens/1» (Term.map [(Term.atom "__struct__", Term.atom "Elixir.AshStrangler.Affine"), (Term.atom "__spark_metadata__", Term.atom "nil"), (Term.atom "because", Term.atom "nil"), (Term.atom "read_only?", Term.atom "false"), (Term.atom "attribute", Term.atom "a"), (Term.atom "from", Term.atom "c"), (Term.atom "multiply", Term.integer m), (Term.atom "add", Term.integer k)]) = .ok (affL m k) := by
   simp (config := {maxSteps := 600000}) [Elixir.AshStrangler.Lens.«negate_lens/1», Elixir.AshStrangler.Lens.«rename_lens/1», Elixir.AshStrangler.Lens.«affine_lens/1», Elixir.AshStrangler.Lens.«decode_lens/2», Elixir.AshStrangler.Lens.«map_lens_struct/7», Elixir.AshStrangler.Lens.«classify/1», Elixir.AshStrangler.Lens.«not_expr/1», Elixir.AshStrangler.Lens.«call/3», Elixir.AshStrangler.Lens.«column_ref/1», Elixir.AshStrangler.Lens.«attr_ref/1», Lynx.Term.getMapKeys, Lynx.Term.list, renEntry, renL, negEntry, negL, affEntry, affL, decEntry, decL, scT, refT, notT, callT, Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2», Elixir.AshStrangler.Lens.«-decode_lens/2-fun-0-/1», Elixir.AshStrangler.Lens.«-decode_lens/2-fun-1-/1», Elixir.AshStrangler.Lens.«call/2», Erlang.erlang.«is_function/2», Lynx.Except.tryWith_ok]
-
-def Plain (x : Term) : Prop :=
-  Lynx.Term.getMapKeys [Term.atom "__struct__"] x ≠ [Term.atom "Elixir.Ash.NotLoaded"] ∧
-  Lynx.Term.getMapKeys [Term.atom "__struct__"] x ≠ [Term.atom "Elixir.Ash.ForbiddenField"]
-
-theorem fetch_plain (D : Lynx.Dispatcher) (name : String) (x : Term) (hx : Plain x) :
-    Elixir.AshStrangler.Eval.«fetch!/2» D (Term.map [(Term.atom name, x)]) (Term.tuple #[Term.nil, Term.atom name]) = .ok x := by
-  obtain ⟨h1, h2⟩ := hx
-  simp [Elixir.AshStrangler.Eval.«fetch!/2», Erlang.maps.«find/2», Lynx.Term.mapLookup]
-
-
-theorem forbidden_plain (name : String) (x : Term) (hx : Plain x) :
-    Elixir.AshStrangler.Eval.«forbidden/2» (Term.map [(Term.atom name, x)]) (Term.tuple #[Term.nil, Term.atom name]) = .ok (Term.atom "nil") := by
-  obtain ⟨h1, h2⟩ := hx
-  simp [Elixir.AshStrangler.Eval.«forbidden/2», Elixir.Map.«get/2», Elixir.Map.«get/3», Erlang.maps.«find/2», Lynx.Term.mapLookup, Lynx.Term.getMapKeys_single]
 
 theorem ee_atom (g : Term) (s : String) : Lynx.Term.equalExact (g.fuel (Term.atom s)) g (Term.atom s) = Bool.true ↔ g = Term.atom s := by
   rw [Lynx.Term.equalExact_iff]
