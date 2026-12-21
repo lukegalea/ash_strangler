@@ -324,7 +324,8 @@ defmodule AshStrangler.Estate.Report do
   end
 
   # Each legacy branch reads its twin through its key and its mappings; a
-  # `:dual_write` branch writes the columns it renames and the ones its collapses write.
+  # `:dual_write` branch writes the columns it renames, the ones its collapses write and the
+  # ones its `insert_through` sets.
   defp union_claims(union, catalog) do
     branches = AshStrangler.Union.Info.branches(union)
 
@@ -427,7 +428,9 @@ defmodule AshStrangler.Estate.Report do
              end),
           do: attribute
 
-    plain ++ AshStrangler.Union.Info.collapse_writes(branch)
+    plain ++
+      AshStrangler.Union.Info.collapse_writes(branch) ++
+      AshStrangler.Union.Info.insert_set_columns(branch)
   end
 
   defp secret_claims(twins) do
@@ -513,8 +516,7 @@ defmodule AshStrangler.Estate.Report do
     resolved = Enum.map(dispositions, &{&1, resolve(&1.id, relations)})
     claims = Enum.group_by(claims, &{&1.relation, &1.column})
 
-    writers =
-      Enum.group_by(writers, fn {r, c, _} -> {r, c} end, fn {_, _, w} -> w end)
+    writers = writers_by_column(writers)
 
     Map.new(relations, fn {name, relation} ->
       declared = Enum.find_value(resolved, fn {d, target} -> target == {:relation, name} && d end)
@@ -528,7 +530,7 @@ defmodule AshStrangler.Estate.Report do
                Enum.find_value(resolved, fn {d, target} ->
                  target == {:column, name, column} && d
                end),
-             writers: writers |> Map.get({name, column}, []) |> Enum.uniq()
+             writers: Map.get(writers, {name, column}, [])
            }}
         end)
 
@@ -609,9 +611,33 @@ defmodule AshStrangler.Estate.Report do
 
   # --- writers -----------------------------------------------------------
 
+  @doc """
+  The resources that write each column, from `{relation, column, resource}` triples: for
+  every `{relation, column}`, its distinct writers in the order they first appear.
+  """
+  @spec writers_by_column([{String.t(), String.t(), module()}]) ::
+          %{{String.t(), String.t()} => [module()]}
+  def writers_by_column(writers) do
+    Enum.reduce(writers, %{}, fn {relation, column, writer}, by_column ->
+      Map.update(by_column, {relation, column}, [writer], &add_writer(&1, writer))
+    end)
+  end
+
+  defp add_writer(writers, writer) do
+    if writer in writers, do: writers, else: writers ++ [writer]
+  end
+
+  @doc """
+  Whether a column's writers overwrite each other: two or more resources write it. `writers` is
+  a column's list from `writers_by_column/1`, which holds each resource once.
+  """
+  @spec contested?([module()]) :: boolean()
+  def contested?(writers), do: match?([_, _ | _], writers)
+
   defp writer_problems(report) do
     for {name, relation} <- Enum.sort_by(report.relations, &elem(&1, 0)),
-        {column, %{writers: [_, _ | _] = writers}} <- Enum.sort(relation.columns) do
+        {column, %{writers: writers}} <- Enum.sort(relation.columns),
+        contested?(writers) do
       problem(
         :writers,
         "#{name}.#{column}",

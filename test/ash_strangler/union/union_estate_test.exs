@@ -62,6 +62,65 @@ defmodule AshStrangler.UnionEstateTest do
     assert report.relations["clinic_union.north_visits"].columns["patient_name"].writers == []
   end
 
+  # The south branch sets `remarks` through `insert_through` instead of mapping it.
+  defp inserting_union(north_phase, south_phase) do
+    name = "AshStrangler.UnionEstateTest.U#{System.unique_integer([:positive])}"
+
+    source =
+      name
+      |> AshStrangler.Test.Clinic.source(north_phase, south_phase)
+      |> String.replace(
+        "      map :notes, from: :remarks\n",
+        """
+              unmapped [:notes], because: "the insert sets remarks"
+              insert_through because: "the south system expects the rows it reads to exist", set: [remarks: "walk-in"]
+        """,
+        global: false
+      )
+
+    compile(source)
+  end
+
+  describe "an insert_through set: is a write" do
+    alias AshStrangler.Union.Info
+
+    test "its columns are the branch's, and a branch without insert_through has none" do
+      [north, south] = Enum.take(Info.branches(inserting_union(:dual_write, :dual_write)), 2)
+      assert Info.insert_set_columns(south) == [:remarks]
+      assert Info.insert_set_columns(north) == []
+    end
+
+    test "the column it sets has the union as its writer" do
+      report =
+        estate([inserting_union(:read_from_legacy, :dual_write)], [
+          ~S|deferred "clinic_union.north_visits.ward", wave: :wards, target: "Ward", because: "later"|,
+          ~S|carried "clinic_union.south_visits.remarks", because: "set by the insert"|
+        ])
+
+      assert [_] = report.relations["clinic_union.south_visits"].columns["remarks"].writers
+      assert Enum.filter(report.problems, &(&1.check == :writers)) == []
+    end
+
+    test "a second writer of the column it sets is refused, naming the column" do
+      report =
+        estate(
+          [
+            inserting_union(:read_from_legacy, :dual_write),
+            union(:read_from_legacy, :dual_write)
+          ],
+          [
+            ~S|deferred "clinic_union.north_visits.ward", wave: :wards, target: "Ward", because: "later"|
+          ]
+        )
+
+      # Both unions map `name` and `date`; only `remarks` is down to the insert's `set:`.
+      assert "clinic_union.south_visits.remarks" in for(
+               %{check: :writers, subject: s} <- report.problems,
+               do: s
+             )
+    end
+  end
+
   describe "the carry rule" do
     test "a branch below :read_from_new may leave a column deferred" do
       report =

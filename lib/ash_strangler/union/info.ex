@@ -268,6 +268,19 @@ defmodule AshStrangler.Union.Info do
         do: column
   end
 
+  @doc """
+  The legacy columns an `insert_through` sets to a constant (`set: [processed: true]`), `[]`
+  for a branch with no `insert_through`. Every insert through the branch writes them, so they
+  are writes of the branch whether or not a collapse also touches them.
+  """
+  @spec insert_set_columns(Legacy.t()) :: [atom()]
+  def insert_set_columns(%Legacy{} = branch) do
+    case insert_through(branch) do
+      %InsertThrough{set: set} -> Keyword.keys(set)
+      nil -> []
+    end
+  end
+
   defp set_by_a_clause?(collapse, column) do
     Enum.any?(collapse_clauses(collapse), fn state ->
       collapse_writes?(state) and match?({:set, _}, collapse_write(collapse, state, column))
