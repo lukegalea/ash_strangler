@@ -618,16 +618,21 @@ defmodule AshStrangler.Estate.Report do
   @spec writers_by_column([{String.t(), String.t(), module()}]) ::
           %{{String.t(), String.t()} => [module()]}
   def writers_by_column(writers) do
-    writers
-    |> Enum.group_by(fn {relation, column, _} -> {relation, column} end, fn {_, _, writer} ->
-      writer
+    Enum.reduce(writers, %{}, fn {relation, column, writer}, by_column ->
+      Map.update(by_column, {relation, column}, [writer], &add_writer(&1, writer))
     end)
-    |> Map.new(fn {key, writers} -> {key, Enum.uniq(writers)} end)
   end
 
-  @doc "Whether a column's writers overwrite each other: two or more distinct resources write it."
+  defp add_writer(writers, writer) do
+    if writer in writers, do: writers, else: writers ++ [writer]
+  end
+
+  @doc """
+  Whether a column's writers overwrite each other: two or more resources write it. `writers` is
+  a column's list from `writers_by_column/1`, which holds each resource once.
+  """
   @spec contested?([module()]) :: boolean()
-  def contested?(writers), do: match?([_, _ | _], Enum.uniq(writers))
+  def contested?(writers), do: match?([_, _ | _], writers)
 
   defp writer_problems(report) do
     for {name, relation} <- Enum.sort_by(report.relations, &elem(&1, 0)),
