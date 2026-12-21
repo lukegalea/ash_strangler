@@ -85,6 +85,9 @@ defmodule AshStrangler.Resource do
       AshStrangler.Verifiers.VerifyDerivedWritability,
       AshStrangler.Verifiers.VerifyJoinedWritesRefused,
       AshStrangler.Verifiers.VerifyObligations,
+      # After the obligations: a clause an earlier guard masks is their finding (`masked_rule`),
+      # and it also fails to read back.
+      AshStrangler.Verifiers.VerifyCollapseReadsBack,
       AshStrangler.Verifiers.VerifyNoUpserts,
       AshStrangler.Verifiers.VerifyOptimisticLock,
       AshStrangler.Verifiers.VerifyReverseMappable,

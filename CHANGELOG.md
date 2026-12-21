@@ -19,6 +19,17 @@ Requires Elixir 1.20 or later.
 
 ### Bug Fixes
 
+- **A collapse state whose write reads back as another state is refused.** `collapse_lens/2`
+  marks every plain collapse `invertible: :yes`, but nothing checked that the row a state's
+  `set:` stores satisfies the state's own `when:` guard and fails the guards above it:
+  `state :a, when: expr(p), set: [p: false]` above `state :b, when: :otherwise, set: [p: false]`
+  stores a row that reads back as `:b`. `AshStrangler.Verifiers.VerifyCollapseReadsBack` now runs
+  each state's write through `AshStrangler.Eval` and reads the stored row through the same lens,
+  and refuses the resource naming the state, the row and what it reads as. Fix the state's
+  `set:`. It does not judge a collapse with an `{:extension, _}` state or a guard `Eval` cannot
+  run, a guard over a column no state writes, or the held columns of an update (the check uses the
+  insert row).
+
 - **The estate's one-writer check counts the columns an `insert_through` sets.** A `:dual_write`
   union branch that declares `insert_through ..., set: [verified: false]` writes `verified` on
   every insert that lands through it, but `AshStrangler.Estate.Report` counted only the columns
