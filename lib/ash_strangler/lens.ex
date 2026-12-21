@@ -549,24 +549,12 @@ defmodule AshStrangler.Lens do
   # Public so a law can build the lens without the DSL.
   @spec collapse_lens(struct(), term()) :: t()
   def collapse_lens(%Collapse{} = entry, context) do
-    forward = collapse_forward(entry)
-
-    columns =
-      entry.states
-      |> Enum.flat_map(fn
-        %{set: nil} -> []
-        %{set: set} -> Keyword.keys(set)
-      end)
-      |> Enum.uniq()
-
-    writes = Enum.map(columns, &{&1, collapse_write(entry, context, &1)})
-
     %__MODULE__{
       attribute: entry.attribute,
       entry: entry,
       combinator: :collapse,
-      forward: forward,
-      writes: writes,
+      forward: collapse_forward(entry),
+      writes: collapse_writes(entry, &legacy_column_name(context, &1)),
       # `touch()` is a declared loss: round-tripping :cancelled cannot recover the
       # original instant. So is every `representation:` — a state the legacy
       # schema cannot represent cannot round-trip through it by definition.
@@ -581,6 +569,39 @@ defmodule AshStrangler.Lens do
       sources: Enum.flat_map(entry.states, &guard_refs/1)
     }
   end
+
+  # The columns the states' `set:`s write, each once, in the order they are first declared.
+  @doc false
+  # Public so a law can state what `put` stores without the rest of the constructor.
+  @spec collapse_columns(struct()) :: [atom()]
+  def collapse_columns(entry), do: first_seen(set_keys(entry.states), [])
+
+  defp set_keys([]), do: []
+  defp set_keys([%{set: nil} | rest]), do: set_keys(rest)
+  defp set_keys([%{set: set} | rest]), do: keys_of(set) ++ set_keys(rest)
+
+  defp keys_of([]), do: []
+  defp keys_of([{key, _value} | rest]), do: [key | keys_of(rest)]
+
+  defp first_seen([], _seen), do: []
+
+  defp first_seen([key | rest], seen) do
+    if :lists.member(key, seen),
+      do: first_seen(rest, seen),
+      else: [key | first_seen(rest, [key | seen])]
+  end
+
+  # `collapse_lens/2`'s `writes`: one `{column, expression}` per column of `collapse_columns/1`.
+  # `name` maps a column to the legacy column's name (`legacy_column_name/2` of the lens context);
+  # a held or touched column carries that name in its node, and nothing else reads it.
+  @doc false
+  @spec collapse_writes(struct(), (atom() -> term())) :: [{atom(), term()}]
+  def collapse_writes(entry, name), do: column_writes(collapse_columns(entry), entry, name)
+
+  defp column_writes([], _entry, _name), do: []
+
+  defp column_writes([column | rest], entry, name),
+    do: [{column, collapse_write(entry, name, column)} | column_writes(rest, entry, name)]
 
   # The forward CASE, in declared order: extension-state conditions first
   # (`VerifyCollapseRepresentation` refuses one below a `when:` guard; they
@@ -685,52 +706,84 @@ defmodule AshStrangler.Lens do
   #     CASE never sees those values.
   #
   # and `:otherwise` remains the default.
-  defp collapse_write(%Collapse{} = entry, context, column) do
-    {fallback, _guarded} = Enum.split_with(entry.states, &(&1.when == :otherwise))
+  defp collapse_write(%Collapse{} = entry, name, column) do
+    fallback = otherwise_states(entry.states)
 
     fallback_value =
       case fallback do
-        [state] -> collapse_value(entry, context, Keyword.get(state.set || [], column), column)
+        [state] -> collapse_value(entry, name, Keyword.get(state.set || [], column), column)
         [] -> nil
       end
 
-    pairs =
-      Enum.flat_map(entry.states, fn
-        %{representation: {:extension, _column}} = state ->
-          [{state.value, hold(context, column, fallback_value)}]
-
-        %{representation: {:lossy, to, _loss}} = state ->
-          case Enum.find(entry.states, &(&1.value == to)) do
-            %{set: set} when set != nil ->
-              [{state.value, set_or_hold(entry, context, set, column, fallback_value)}]
-
-            _state ->
-              []
-          end
-
-        %{representation: nil, derived: false, when: guard} = state when guard != :otherwise ->
-          [{state.value, set_or_hold(entry, context, state.set || [], column, fallback_value)}]
-
-        _state ->
-          []
-      end)
+    pairs = collapse_pairs(entry.states, entry, name, column, fallback_value)
 
     default = if fallback == [], do: :none, else: fallback_value
 
     call(:strangler_case, [attr_ref(entry.attribute), pairs, default])
   end
 
+  defp otherwise_states([]), do: []
+
+  defp otherwise_states([%{when: :otherwise} = state | rest]),
+    do: [state | otherwise_states(rest)]
+
+  defp otherwise_states([_state | rest]), do: otherwise_states(rest)
+
+  defp collapse_pairs([], _entry, _name, _column, _fallback_value), do: []
+
+  defp collapse_pairs([state | rest], entry, name, column, fallback_value) do
+    collapse_pair(state, entry, name, column, fallback_value) ++
+      collapse_pairs(rest, entry, name, column, fallback_value)
+  end
+
+  defp collapse_pair(
+         %{representation: {:extension, _column}} = state,
+         _entry,
+         name,
+         column,
+         fallback_value
+       ),
+       do: [{state.value, hold(name, column, fallback_value)}]
+
+  defp collapse_pair(
+         %{representation: {:lossy, to, _loss}} = state,
+         entry,
+         name,
+         column,
+         fallback_value
+       ) do
+    case Enum.find(entry.states, &(&1.value == to)) do
+      %{set: set} when set != nil ->
+        [{state.value, set_or_hold(entry, name, set, column, fallback_value)}]
+
+      _state ->
+        []
+    end
+  end
+
+  defp collapse_pair(
+         %{representation: nil, derived: false, when: guard} = state,
+         entry,
+         name,
+         column,
+         fallback_value
+       )
+       when guard != :otherwise,
+       do: [{state.value, set_or_hold(entry, name, state.set || [], column, fallback_value)}]
+
+  defp collapse_pair(_state, _entry, _name, _column, _fallback_value), do: []
+
   # A state that does not write this column holds it: the stored value on
   # UPDATE, the fallback's value on INSERT (rendered by the `:strangler_hold`
   # printer node).
-  defp hold(context, column, fallback_value) do
-    call(:strangler_hold, [legacy_column_name(context, column), fallback_value])
+  defp hold(name, column, fallback_value) do
+    call(:strangler_hold, [name.(column), fallback_value])
   end
 
-  defp set_or_hold(entry, context, set, column, fallback_value) do
+  defp set_or_hold(entry, name, set, column, fallback_value) do
     case Keyword.fetch(set, column) do
-      {:ok, value} -> collapse_value(entry, context, value, column)
-      :error -> hold(context, column, fallback_value)
+      {:ok, value} -> collapse_value(entry, name, value, column)
+      :error -> hold(name, column, fallback_value)
     end
   end
 
@@ -746,9 +799,9 @@ defmodule AshStrangler.Lens do
   # view does not have -- and the generated trigger would have failed to compile in
   # plpgsql. One expression, two frames, so the frame cannot be a parameter of the
   # whole render.
-  defp collapse_value(entry, context, value, column) do
+  defp collapse_value(entry, name, value, column) do
     if Dsl.Combinators.touch?(value) do
-      call(:strangler_touch, [legacy_column_name(context, column), attr_ref(entry.attribute)])
+      call(:strangler_touch, [name.(column), attr_ref(entry.attribute)])
     else
       value
     end
