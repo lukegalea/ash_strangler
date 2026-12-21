@@ -55,8 +55,10 @@ defmodule AshStrangler.Laws.LensRoundTripTest do
       is not claimed.
     * `affine` over floats or `Decimal`: rounding breaks `(x*m + k - k)/m == x`, so the `:yes`
       claim for `affine` holds over integers only (the lens docs now say so).
-    * decode tables of other sizes or non-integer values. A legacy value outside the table reads
-      as `NULL` and writes back as `NULL` by design, so the round trip does not hold there.
+    * decode tables of other sizes or non-integer values: `lens_decode_general_test.exs` proves
+      the round trip for a table of any length over integers, atoms and text. A legacy value
+      outside the table reads as `NULL` and writes back as `NULL` by design, so the round trip
+      does not hold there.
     * `Lens.of/3` (a DSL entry becoming a lens), `put/3`'s read-only branch, forbidden fields, and
       reading a row with a missing key.
     * that `Eval` means what PostgreSQL means (measured by `eval_test.exs`), and that the SQL

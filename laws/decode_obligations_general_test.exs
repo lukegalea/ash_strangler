@@ -38,8 +38,10 @@ defmodule AshStrangler.Laws.DecodeObligationsGeneralTest do
 
   Not proven:
 
-    * that an accepted table round-trips through `Lens.decode_lens/2` for a table of any length:
-      `decode_obligations_test.exs` proves it for two entries, over integers.
+    * that an accepted table round-trips through `Lens.decode_lens/2`: `lens_decode_general_test.exs`
+      proves the round trip for a table of any length, from hypotheses written with the same
+      `keys/1`, `mods/1`, `has?/2` and `distinct?/1` as this module's, not from the verdict itself
+      (a group's proof cannot import another group's, josevalim/lynx#92).
     * where the domains come from: `constraint_one_of/1`, `integer_range/2` (and its 256 limit),
       the twin's `one_of`, Ash reflection. Measured by `obligations_test.exs`.
     * that the verifiers pass `decode_verdict/3` the table's `Enum.to_list(entry.values)`, the
