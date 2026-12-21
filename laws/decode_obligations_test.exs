@@ -34,9 +34,10 @@ defmodule AshStrangler.Laws.DecodeObligationsTest do
 
   Not proven:
 
-    * tables or domains of other sizes: two entries and two-value domains only. Other sizes need
-      the verdict's list functions under induction.
-    * atom and text values (the laws use integers) and numeric `1` against `1.0`.
+    * tables or domains of other sizes, and atom and text values: these laws are for two entries,
+      two-value domains and integers. `decode_obligations_general_test.exs` states the checks for
+      any table and domains, and `lens_decode_general_test.exs` the round trip for any table.
+    * numeric `1` against `1.0`.
     * where the domains come from: `constraint_one_of/1`, `integer_range/2` (and its 256 limit),
       the twin's `one_of`, Ash reflection. Measured by `obligations_test.exs`.
     * `type_agreement`, the other obligations (collapse, coalesce, concat, soft reference,
