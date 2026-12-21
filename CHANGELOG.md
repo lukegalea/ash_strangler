@@ -19,6 +19,14 @@ Requires Elixir 1.20 or later.
 
 ### Bug Fixes
 
+- **The estate's one-writer check counts the columns an `insert_through` sets.** A `:dual_write`
+  union branch that declares `insert_through ..., set: [verified: false]` writes `verified` on
+  every insert that lands through it, but `AshStrangler.Estate.Report` counted only the columns
+  the branch renames and its collapses write, so a second resource writing the same column went
+  unflagged. The branch's `set:` columns are now among its writers (new:
+  `AshStrangler.Union.Info.insert_set_columns/1`), so an estate that has such a pair now reports
+  a `:writers` problem for the column; make all but one mapping `read_only? true`.
+
 - **A migration written for a resource that already has a snapshot reverses to the previous
   layer instead of tearing it down.** `mix ash.codegen <name>` (and
   `mix ash_strangler.gen.migration`) used to render `down` as the exact reverse of `up` for
