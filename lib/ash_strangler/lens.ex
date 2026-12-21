@@ -591,7 +591,11 @@ defmodule AshStrangler.Lens do
   # `{:lossy, _}` states are never forward-producible: there is no legacy
   # encoding that means them, and pretending otherwise is how a read invents
   # a state nothing stored.
-  defp collapse_forward(entry) do
+  @doc false
+  # Public so a law can state the forward expression of a `collapse` without the rest of the
+  # constructor (`collapse_lens/2` stores it as `forward:`).
+  @spec collapse_forward(struct()) :: term()
+  def collapse_forward(entry) do
     arms =
       Enum.flat_map(entry.states, fn
         %{representation: {:extension, column}} = state ->
