@@ -305,6 +305,39 @@ defmodule AshStrangler.EvalTest do
 
       assert Enum.sort(written) == [flag: true, status: :cancelled]
     end
+
+    test "a held column keeps a stored value that is false or nil, not just a truthy one" do
+      hold =
+        Lens.over(Source, Facade, [
+          %Collapse{
+            attribute: :lifecycle,
+            states: [
+              %Collapse.State{
+                value: :cancelled,
+                when: expr(status == :cancelled),
+                set: [status: :cancelled]
+              },
+              %Collapse.State{
+                value: :open,
+                when: :otherwise,
+                set: [status: :open, flag: false]
+              }
+            ]
+          }
+        ])[:lifecycle]
+
+      for stored <- [false, nil, true] do
+        assert {:ok, written} =
+                 Eval.put(hold, %{lifecycle: :cancelled},
+                   prior: %{
+                     attributes: %{lifecycle: :open},
+                     columns: %{"status" => :open, "flag" => stored}
+                   }
+                 )
+
+        assert Enum.sort(written) == [flag: stored, status: :cancelled]
+      end
+    end
   end
 
   describe "filter and sort through the forward lens" do

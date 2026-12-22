@@ -434,9 +434,15 @@ defmodule AshStrangler.Eval do
   # Attribute names are atoms or strings, and `column` is the legacy string. Convert without
   # `to_string/1`: it reaches `String.Chars` and its every implementation, which a proof
   # about a column should never have to model.
-  defp stored(columns, column),
-    do:
-      Enum.find_value(columns, fn {name, value} -> if column_name(name) == column, do: value end)
+  # The stored value of `column`: the first column of the row whose name, as a string, is
+  # `column`, whatever its value (`false` and `nil` included), and `nil` when the row has none.
+  defp stored(columns, column), do: stored_in(Map.to_list(columns), column)
+
+  defp stored_in([], _column), do: nil
+
+  defp stored_in([{name, value} | rest], column) do
+    if column_name(name) == column, do: value, else: stored_in(rest, column)
+  end
 
   defp column_name(name) when is_atom(name), do: Atom.to_string(name)
   defp column_name(name) when is_binary(name), do: name
