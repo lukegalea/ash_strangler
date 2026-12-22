@@ -107,35 +107,57 @@ defmodule AshStrangler.Eval do
   outside the evaluable set.
   """
   @spec evaluable?(Lens.t()) :: boolean()
-  def evaluable?(%Lens{forward: forward, writes: writes, combinator: combinator}) do
-    combinator not in [:extension, :tenant, :opaque] and
-      Enum.all?([forward | Enum.map(writes, &elem(&1, 1))], &evaluable_tree?/1)
+  def evaluable?(%Lens{} = lens), do: unevaluable(lens) == []
+
+  @doc """
+  What keeps `lens` from being evaluated here: one description per node outside
+  the evaluable set, in the order met, or `[]` when `evaluable?/1`.
+  """
+  @spec unevaluable(Lens.t()) :: [String.t()]
+  def unevaluable(%Lens{forward: forward, writes: writes, combinator: combinator}) do
+    own =
+      case combinator do
+        :extension -> ["an extension lens, which has no expression here"]
+        :tenant -> ["a tenant lens, which has no expression here"]
+        :opaque -> ["an expression holding a fragment"]
+        _ -> []
+      end
+
+    Enum.flat_map([forward | Enum.map(writes, &elem(&1, 1))], &unevaluable_tree/1) ++ own
   end
 
-  defp evaluable_tree?(expression) when is_map(expression) and not is_struct(expression),
-    do: Enum.all?(Map.values(expression), &evaluable_tree?/1)
+  defp unevaluable_tree(expression) when is_map(expression) and not is_struct(expression),
+    do: Enum.flat_map(Map.values(expression), &unevaluable_tree/1)
 
-  defp evaluable_tree?(expression) do
-    Expr.reduce(expression, true, fn
-      %Call{name: name}, ok when name in [:strangler_ext, :strangler_ext_state] ->
-        ok and false
+  defp unevaluable_tree(expression) do
+    expression
+    |> Expr.reduce([], fn
+      %Call{name: name}, found when name in [:strangler_ext, :strangler_ext_state] ->
+        ["an extension column (#{name})" | found]
 
-      %Call{name: :fragment, args: ["split_part(?, ?, ?)" | _]}, ok ->
-        ok
+      %Call{name: :fragment, args: ["split_part(?, ?, ?)" | _]}, found ->
+        found
 
-      %Call{name: :fragment}, _ok ->
-        false
+      %Call{name: :fragment, args: args}, found ->
+        ["the fragment " <> inspect(List.first(args)) | found]
 
-      %Exists{}, _ok ->
-        false
+      %Exists{}, found ->
+        ["exists(...)" | found]
 
-      %Ref{relationship_path: [_ | _]}, _ok ->
-        false
+      %Ref{relationship_path: [_ | _] = path, attribute: attribute}, found ->
+        [
+          "the reference #{inspect(Enum.join(path ++ [field_name(attribute)], "."))} crosses a join"
+          | found
+        ]
 
-      _node, ok ->
-        ok
+      _node, found ->
+        found
     end)
+    |> Enum.reverse()
   end
+
+  defp field_name(%{name: name}), do: name
+  defp field_name(name), do: name
 
   # --- context -----------------------------------------------------------------
 

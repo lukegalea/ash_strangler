@@ -52,6 +52,12 @@ defmodule AshStrangler.Translate do
   the node: a filter that cannot be translated must not be silently dropped,
   because that widens the result.
 
+  That list is for the facade's own filter. An `exists/2` inside a lens's
+  forward expression is not refused: the expression is handed to the source,
+  which evaluates its own relationship, so nothing is dropped. A facade cannot
+  hold such a lens in any case: `AshStrangler.Facade.Verifiers.VerifyEvaluable`
+  refuses an attribute `AshStrangler.Eval` cannot run.
+
   Filtering or sorting on a field the viewer may not read is not this
   module's decision: a facade read refuses it before translating
   (`AshStrangler.Facade.Read`), and the translated expression names the
