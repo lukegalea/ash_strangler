@@ -52,6 +52,13 @@ defmodule AshStrangler.Translate do
   the node: a filter that cannot be translated must not be silently dropped,
   because that widens the result.
 
+  The same holds anywhere in the filter, under `not`, inside an operand or a call's
+  arguments. A struct the walk does not know is refused too, naming it
+  (`"a filter node it does not walk"`): its fields could hold a façade reference,
+  and passing it on unwalked would send that reference to the source. The plain
+  value structs (`DateTime`, `NaiveDateTime`, `Date`, `Time`, `Decimal`, `Duration`,
+  `Ash.CiString`) are not filter nodes and pass.
+
   That list is for the facade's own filter. An `exists/2` inside a lens's
   forward expression is not refused: the expression is handed to the source,
   which evaluates its own relationship, so nothing is dropped. A facade cannot
@@ -69,6 +76,11 @@ defmodule AshStrangler.Translate do
   alias AshStrangler.Translate.Backward
 
   @comparisons [Ash.Query.Operator.Eq, Ash.Query.Operator.NotEq, Ash.Query.Operator.In]
+
+  # The structs that are values, never filter nodes: nothing in them is walked. Any other
+  # struct the walk does not know is refused rather than passed on unwalked, because a facade
+  # reference inside it would reach the source.
+  @data_structs [DateTime, NaiveDateTime, Date, Time, Decimal, Duration, Ash.CiString]
 
   # The forward lens calls the source's data layer has no spelling for.
   @no_ash_spelling [
@@ -91,12 +103,30 @@ defmodule AshStrangler.Translate do
   def filter(lenses, %Ash.Filter{expression: expression}, source),
     do: filter(lenses, expression, source)
 
-  def filter(_lenses, nil, _source), do: {:ok, nil}
-
   def filter(lenses, expression, source) do
-    {:ok, translate(lenses, expression, source)}
-  catch
-    {:untranslatable, reason} -> {:error, {:untranslatable, reason}}
+    filter_with(
+      lenses,
+      expression,
+      &hydrate(&1, source),
+      &rewrite_comparison(&1, &2, &3, source)
+    )
+  end
+
+  @doc false
+  # The walk, with the two calls into Ash it cannot do itself passed in:
+  #
+  #   * `hydrate.(expression)` is `{:ok, hydrated}` or `{:error, {why, node}}`: a forward
+  #     expression hydrated against the source;
+  #   * `rewrite.(lenses, comparison, ref)` is `{:ok, rewritten}` or `:error`: the backward
+  #     rewrite of a comparison of a façade attribute with a literal. It is only asked about a
+  #     comparison whose right side is a literal (`literal?/1`).
+  def filter_with(_lenses, nil, _hydrate, _rewrite), do: {:ok, nil}
+
+  def filter_with(lenses, expression, hydrate, rewrite) do
+    case translate(lenses, expression, hydrate, rewrite) do
+      {:ok, translated} -> {:ok, translated}
+      {:error, reason} -> {:error, {:untranslatable, reason}}
+    end
   end
 
   # The walk keeps to the nodes through which a row is selected by being `true`:
@@ -109,43 +139,144 @@ defmodule AshStrangler.Translate do
   defp translate(
          lenses,
          %Ash.Query.BooleanExpression{op: op, left: left, right: right} = node,
-         source
+         hydrate,
+         rewrite
        )
-       when op in [:and, :or],
-       do: %{
-         node
-         | left: translate(lenses, left, source),
-           right: translate(lenses, right, source)
-       }
-
-  defp translate(
-         lenses,
-         %{__struct__: struct, left: %Ref{relationship_path: []} = ref} = node,
-         source
-       )
-       when struct in @comparisons do
-    case rewrite_comparison(lenses, node, ref, source) do
-      {:ok, rewritten} -> rewritten
-      :error -> substitute(lenses, node, source)
+       when op in [:and, :or] do
+    with {:ok, left} <- translate(lenses, left, hydrate, rewrite),
+         {:ok, right} <- translate(lenses, right, hydrate, rewrite) do
+      {:ok, %{node | left: left, right: right}}
     end
   end
 
-  defp translate(lenses, other, source), do: substitute(lenses, other, source)
+  defp translate(
+         lenses,
+         %{__struct__: struct, left: %Ref{relationship_path: []} = ref, right: right} = node,
+         hydrate,
+         rewrite
+       )
+       when struct in @comparisons do
+    if literal?(right) do
+      case rewrite.(lenses, node, ref) do
+        {:ok, rewritten} -> {:ok, rewritten}
+        :error -> substitute(lenses, node, hydrate)
+      end
+    else
+      substitute(lenses, node, hydrate)
+    end
+  end
 
-  defp substitute(lenses, expression, source) do
-    Ash.Filter.map(expression, fn
-      %Ref{relationship_path: [_ | _]} = ref ->
-        refuse!(ref, "a reference through a relationship")
+  defp translate(lenses, other, hydrate, _rewrite), do: substitute(lenses, other, hydrate)
 
-      %Ref{} = ref ->
-        {:halt, forward_expression!(lenses, ref, source)}
+  # Forward substitution over every node. A reference through a relationship, an `exists/2` or
+  # a `parent/1` is refused where it stands, and so is a struct that is neither a filter node
+  # this walk knows nor a plain value: the result is the same walk as `Ash.Filter.map/2`'s,
+  # with the refusals returned.
+  defp substitute(_lenses, %Ref{relationship_path: [_ | _]} = ref, _hydrate),
+    do: {:error, {"a reference through a relationship", ref}}
 
-      %{__struct__: struct} = node when struct in [Ash.Query.Exists, Ash.Query.Parent] ->
-        refuse!(node, inspect(struct))
+  defp substitute(lenses, %Ref{attribute: attribute}, hydrate) do
+    with {:ok, lens} <- fetch_lens(lenses, field_name(attribute)),
+         {:ok, expression} <- ash_expression(lens.forward) do
+      hydrate.(expression)
+    end
+  end
 
-      other ->
-        other
-    end)
+  defp substitute(_lenses, %Ash.Query.Exists{} = node, _hydrate),
+    do: {:error, {"Ash.Query.Exists", node}}
+
+  defp substitute(_lenses, %Ash.Query.Parent{} = node, _hydrate),
+    do: {:error, {"Ash.Query.Parent", node}}
+
+  defp substitute(lenses, %Ash.Query.BooleanExpression{left: left, right: right} = node, hydrate) do
+    with {:ok, left} <- substitute(lenses, left, hydrate),
+         {:ok, right} <- substitute(lenses, right, hydrate) do
+      {:ok, %{node | left: left, right: right}}
+    end
+  end
+
+  defp substitute(lenses, %Ash.Query.Not{expression: inner} = node, hydrate) do
+    with {:ok, inner} <- substitute(lenses, inner, hydrate),
+         do: {:ok, %{node | expression: inner}}
+  end
+
+  defp substitute(
+         lenses,
+         %Ash.CustomExpression{expression: inner, simple_expression: simple} = node,
+         hydrate
+       ) do
+    with {:ok, inner} <- substitute(lenses, inner, hydrate),
+         {:ok, simple} <- substitute(lenses, simple, hydrate) do
+      {:ok, %{node | expression: inner, simple_expression: simple}}
+    end
+  end
+
+  defp substitute(lenses, %Ash.Query.Call{args: args} = node, hydrate) do
+    with {:ok, args} <- substitute_all(lenses, args, hydrate), do: {:ok, %{node | args: args}}
+  end
+
+  defp substitute(lenses, %{__operator__?: true, left: left, right: right} = node, hydrate) do
+    with {:ok, left} <- substitute(lenses, left, hydrate),
+         {:ok, right} <- substitute(lenses, right, hydrate) do
+      {:ok, %{node | left: left, right: right}}
+    end
+  end
+
+  defp substitute(lenses, %{__function__?: true, arguments: arguments} = node, hydrate) do
+    with {:ok, arguments} <- substitute_arguments(lenses, arguments, hydrate),
+         do: {:ok, %{node | arguments: arguments}}
+  end
+
+  defp substitute(lenses, %MapSet{} = set, hydrate) do
+    with {:ok, values} <- substitute_all(lenses, MapSet.to_list(set), hydrate),
+         do: {:ok, MapSet.new(values)}
+  end
+
+  defp substitute(_lenses, %{__struct__: struct} = node, _hydrate) when struct in @data_structs,
+    do: {:ok, node}
+
+  defp substitute(_lenses, %{__struct__: _} = node, _hydrate),
+    do: {:error, {"a filter node it does not walk", node}}
+
+  defp substitute(lenses, list, hydrate) when is_list(list),
+    do: substitute_all(lenses, list, hydrate)
+
+  defp substitute(lenses, tuple, hydrate) when is_tuple(tuple) do
+    with {:ok, values} <- substitute_all(lenses, Tuple.to_list(tuple), hydrate),
+         do: {:ok, List.to_tuple(values)}
+  end
+
+  defp substitute(lenses, map, hydrate) when is_map(map) do
+    with {:ok, pairs} <- substitute_all(lenses, Map.to_list(map), hydrate),
+         do: {:ok, Map.new(pairs)}
+  end
+
+  defp substitute(_lenses, value, _hydrate), do: {:ok, value}
+
+  defp substitute_all(_lenses, [], _hydrate), do: {:ok, []}
+
+  defp substitute_all(lenses, [node | rest], hydrate) do
+    with {:ok, node} <- substitute(lenses, node, hydrate),
+         {:ok, rest} <- substitute_all(lenses, rest, hydrate) do
+      {:ok, [node | rest]}
+    end
+  end
+
+  # A function's arguments are values, or `{key, value}` pairs whose key is an atom.
+  defp substitute_arguments(_lenses, [], _hydrate), do: {:ok, []}
+
+  defp substitute_arguments(lenses, [{key, value} | rest], hydrate) when is_atom(key) do
+    with {:ok, value} <- substitute(lenses, value, hydrate),
+         {:ok, rest} <- substitute_arguments(lenses, rest, hydrate) do
+      {:ok, [{key, value} | rest]}
+    end
+  end
+
+  defp substitute_arguments(lenses, [value | rest], hydrate) do
+    with {:ok, value} <- substitute(lenses, value, hydrate),
+         {:ok, rest} <- substitute_arguments(lenses, rest, hydrate) do
+      {:ok, [value | rest]}
+    end
   end
 
   @doc """
@@ -187,28 +318,14 @@ defmodule AshStrangler.Translate do
 
   # --- forward substitution ---------------------------------------------------
 
-  defp forward_expression!(lenses, %Ref{attribute: attribute}, source) do
-    lens = lens!(lenses, field_name(attribute))
-
-    expression =
-      case ash_expression(lens.forward) do
-        {:ok, expression} -> expression
-        {:error, {why, node}} -> refuse!(node, why)
-      end
-
+  # The forward expression hydrated against the source, as the error the walk returns.
+  defp hydrate(expression, source) do
     case Ash.Filter.hydrate_refs(expression, %{resource: source, public?: false}) do
       {:ok, hydrated} ->
-        hydrated
+        {:ok, hydrated}
 
       {:error, error} ->
-        refuse!(expression, "it does not hydrate against the source: #{inspect(error)}")
-    end
-  end
-
-  defp lens!(lenses, name) do
-    case fetch_lens(lenses, name) do
-      {:ok, lens} -> lens
-      {:error, {why, node}} -> refuse!(node, why)
+        {:error, {"it does not hydrate against the source: #{inspect(error)}", expression}}
     end
   end
 
@@ -230,7 +347,6 @@ defmodule AshStrangler.Translate do
   defp rewrite_comparison(lenses, node, %Ref{attribute: attribute}, source) do
     with %Lens{} = lens <- Map.get(lenses, field_name(attribute)),
          true <- Eval.evaluable?(lens),
-         true <- literal?(node.right),
          {:ok, column, values} <- backward(lens, node.__struct__.operator(), node.right),
          {:ok, source_ref} <- source_ref(column, source) do
       {:ok, %{node | left: source_ref, right: values}}
@@ -243,12 +359,16 @@ defmodule AshStrangler.Translate do
 
   # The backward rewrite compares the source column with a literal value put
   # through the lens. A right side that is itself an expression — a reference
-  # to another facade attribute, a call, or a list or MapSet holding either —
+  # to another façade attribute, a call, or a list or MapSet holding either —
   # must not be encoded: a rename's put of a reference returns the reference
   # unchanged, and rewriting then compares the source column with a facade
-  # reference it resolves by its own name.
-  defp literal?(%MapSet{} = values), do: not Ash.Expr.expr?(MapSet.to_list(values))
-  defp literal?(values), do: not Ash.Expr.expr?(values)
+  # reference it resolves by its own name. A literal is a scalar, a plain value
+  # struct, or a list or MapSet of literals; anything else is substituted.
+  defp literal?(%MapSet{} = values), do: literal?(MapSet.to_list(values))
+  defp literal?([]), do: true
+  defp literal?([value | rest]), do: literal?(value) and literal?(rest)
+  defp literal?(%{__struct__: struct}), do: struct in @data_structs
+  defp literal?(value), do: not (is_map(value) or is_tuple(value))
 
   defp backward(lens, operator, %MapSet{} = values) do
     with {:ok, column, encoded} <- Backward.plan(lens, operator, MapSet.to_list(values)),
@@ -322,6 +442,4 @@ defmodule AshStrangler.Translate do
 
   defp call(name, args, operator?),
     do: %Ash.Query.Call{name: name, args: args, operator?: operator?, relationship_path: []}
-
-  defp refuse!(node, why), do: throw({:untranslatable, {why, node}})
 end
