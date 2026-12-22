@@ -43,6 +43,8 @@ defmodule AshStrangler.Test.Facades do
     resource AshStrangler.Test.Facades.FlagView
     resource AshStrangler.Test.Facades.Account
     resource AshStrangler.Test.Facades.AccountView
+    resource AshStrangler.Test.Facades.Parent
+    resource AshStrangler.Test.Facades.Child
   end
 end
 
@@ -946,5 +948,50 @@ defmodule AshStrangler.Test.Facades.AccountView do
     map :checked, from: :checked_balance
 
     write :set_balance, via: :set_balance, accepts: [:balance]
+  end
+end
+
+defmodule AshStrangler.Test.Facades.Child do
+  @moduledoc "A source with a has_many, for the facade verifier probes."
+  use Ash.Resource,
+    domain: AshStrangler.Test.Facades,
+    data_layer: Ash.DataLayer.Ets
+
+  ets do
+    private? true
+  end
+
+  attributes do
+    uuid_primary_key :id
+    attribute :ok, :boolean, public?: true
+    attribute :parent_id, :uuid, public?: true
+  end
+
+  actions do
+    defaults [:read]
+  end
+end
+
+defmodule AshStrangler.Test.Facades.Parent do
+  @moduledoc "A source with a has_many, for the facade verifier probes."
+  use Ash.Resource,
+    domain: AshStrangler.Test.Facades,
+    data_layer: Ash.DataLayer.Ets
+
+  ets do
+    private? true
+  end
+
+  attributes do
+    uuid_primary_key :id
+    attribute :name, :string, public?: true
+  end
+
+  relationships do
+    has_many :children, AshStrangler.Test.Facades.Child, destination_attribute: :parent_id
+  end
+
+  actions do
+    defaults [:read]
   end
 end

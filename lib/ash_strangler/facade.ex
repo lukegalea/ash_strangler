@@ -68,6 +68,7 @@ defmodule AshStrangler.Facade do
     transformers: [AshStrangler.Facade.Transformers.AddReadAndWrites],
     verifiers: [
       AshStrangler.Facade.Verifiers.VerifySource,
+      AshStrangler.Facade.Verifiers.VerifyEvaluable,
       AshStrangler.Facade.Verifiers.VerifyCollapseClauses,
       AshStrangler.Facade.Verifiers.VerifyOwnShape,
       AshStrangler.Facade.Verifiers.VerifySensitive,

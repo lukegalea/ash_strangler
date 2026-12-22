@@ -125,6 +125,58 @@ defmodule AshStrangler.Facade.VerifiersTest do
     end
   end
 
+  describe "every attribute is one the evaluator runs" do
+    defp evaluable_body(title_map) do
+      """
+      facade do
+        source AshStrangler.Test.Facades.Task
+
+        map :id, from: :id
+        #{title_map}
+
+        decode :state, from: :status,
+          values: %{open: :new, done: :finished, cancelled: :cancelled}
+
+        hide :org_id, because: "The probe has no tenants."
+        hide :estimate_minutes, because: "The probe does not show effort."
+        hide :internal_notes, because: "Not part of this vocabulary."
+        defer :legacy_ref
+      end
+      """
+    end
+
+    test "a `fragment` is refused, naming the attribute and the fragment" do
+      body =
+        evaluable_body(
+          ~S|map :title, from: expr(fragment("upper(?)", name)), read_only?: true, because: "probe"|
+        )
+
+      message = assert_rejected_by(AshStrangler.Facade.Verifiers.VerifyEvaluable, body)
+      assert message =~ ":title"
+      assert message =~ ~s|fragment("upper(?)")|
+    end
+
+    test "an `exists` is refused, naming the attribute" do
+      body = """
+      facade do
+        source AshStrangler.Test.Facades.Parent
+
+        map :id, from: :id
+        map :name, from: :name
+        map :has_ok, from: expr(exists(children, ok == true)), read_only?: true, because: "probe"
+      end
+      """
+
+      message = assert_rejected_by(AshStrangler.Facade.Verifiers.VerifyEvaluable, body)
+      assert message =~ ":has_ok"
+      assert message =~ "exists(...)"
+    end
+
+    test "a rename and a decode compile" do
+      verify_compiles(evaluable_body("map :title, from: :name"))
+    end
+  end
+
   describe "the facade owns nothing" do
     test "a field policy is refused" do
       body =
