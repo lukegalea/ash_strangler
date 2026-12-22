@@ -47,9 +47,10 @@ defmodule AshStrangler.Laws.TranslateRefusalTest do
 
   Not proved, and not claimed:
 
-    * The walk of `Translate.filter/3` (`Ash.Filter.map/2`): its refusal of `exists/2`, `parent/1`
-      and a reference through a relationship, and `hydrate_refs/2` against the source. Only the
-      forward expression's refusal is shared with it, and that is proved here.
+    * `hydrate_refs/2` against the source. The walk of `Translate.filter/3` (its refusal of
+      `exists/2`, `parent/1` and a reference through a relationship) is
+      `translate_filter_walk_test.exs`'s; only the forward expression's refusal is shared with it,
+      and that is proved here.
     * That Ash's own rendering of the `if` chain agrees with `Eval`'s `strangler_case`.
     * `Exists` and `Ash.CustomExpression` are traversed, not refused: an `Exists` in a forward
       expression reaches the source's filter and sort (valid Ash against the source's own
