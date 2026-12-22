@@ -153,7 +153,7 @@ defmodule AshStrangler.Facade.VerifiersTest do
 
       message = assert_rejected_by(AshStrangler.Facade.Verifiers.VerifyEvaluable, body)
       assert message =~ ":title"
-      assert message =~ ~s|fragment("upper(?)")|
+      assert message =~ ~s|the fragment "upper(?)"|
     end
 
     test "an `exists` is refused, naming the attribute" do

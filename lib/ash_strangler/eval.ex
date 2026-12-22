@@ -139,7 +139,7 @@ defmodule AshStrangler.Eval do
         found
 
       %Call{name: :fragment, args: args}, found ->
-        ["fragment(#{inspect(List.first(args))})" | found]
+        ["the fragment " <> inspect(List.first(args)) | found]
 
       %Exists{}, found ->
         ["exists(...)" | found]
