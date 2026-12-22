@@ -54,7 +54,8 @@ defmodule AshStrangler.Laws.LensCollapseRoundTripTest do
       (the field-forbidden check runs over them) and `invertible`. `invertible: :yes` is not
       what `collapse_all_read_back` says: the library marks every plain collapse invertible, and a
       table that is not `faithful?/1` (for example `:a when p, set: [p: false]` with
-      `:b otherwise, set: [p: false]`) reads `:a` back as `:b`; nothing in the library checks it.
+      `:b otherwise, set: [p: false]`) reads `:a` back as `:b`. `VerifyCollapseReadsBack` refuses
+      such a table at compile time by running `Eval`; that is a check, not a proved claim.
     * that the DSL accepts these state lists, and that the SQL the printer renders from them
       equals what `Eval` computes (`eval_test.exs`).
   """
