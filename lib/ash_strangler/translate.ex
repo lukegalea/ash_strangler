@@ -64,6 +64,18 @@ defmodule AshStrangler.Translate do
 
   @comparisons [Ash.Query.Operator.Eq, Ash.Query.Operator.NotEq, Ash.Query.Operator.In]
 
+  # The forward lens calls the source's data layer has no spelling for.
+  @no_ash_spelling [
+    :strangler_ext,
+    :strangler_ext_state,
+    :strangler_hold,
+    :strangler_touch,
+    :strangler_v8,
+    :strangler_v8_part,
+    :at_zone,
+    :fragment
+  ]
+
   @doc """
   Translates a filter expression over the façade's attributes (hydrated against
   the façade, as `query.filter` is) into one over `source`, hydrated against it.
@@ -141,24 +153,42 @@ defmodule AshStrangler.Translate do
   @spec sort(%{atom() => Lens.t()}, [{atom() | struct(), atom()}]) ::
           {:ok, [{atom() | term(), atom()}]} | {:error, term()}
   def sort(lenses, sort) do
-    {:ok,
-     Enum.map(sort, fn {field, direction} ->
-       lens = lens!(lenses, field_name(field))
+    case sort_entries(lenses, sort) do
+      {:ok, entries} -> {:ok, entries}
+      {:error, reason} -> {:error, {:untranslatable, reason}}
+    end
+  end
 
-       case Expr.simple_reference(lens.forward) do
-         {:ok, column} -> {column, direction}
-         :error -> {ash_expression!(lens.forward), direction}
-       end
-     end)}
-  catch
-    {:untranslatable, reason} -> {:error, {:untranslatable, reason}}
+  defp sort_entries(_lenses, []), do: {:ok, []}
+
+  defp sort_entries(lenses, [{field, direction} | rest]) do
+    with {:ok, lens} <- fetch_lens(lenses, field_name(field)),
+         {:ok, entry} <- sort_entry(lens, direction),
+         {:ok, entries} <- sort_entries(lenses, rest) do
+      {:ok, [entry | entries]}
+    end
+  end
+
+  defp sort_entry(lens, direction) do
+    case Expr.simple_reference(lens.forward) do
+      {:ok, column} ->
+        {:ok, {column, direction}}
+
+      :error ->
+        with {:ok, expression} <- ash_expression(lens.forward), do: {:ok, {expression, direction}}
+    end
   end
 
   # --- forward substitution ---------------------------------------------------
 
   defp forward_expression!(lenses, %Ref{attribute: attribute}, source) do
     lens = lens!(lenses, field_name(attribute))
-    expression = ash_expression!(lens.forward)
+
+    expression =
+      case ash_expression(lens.forward) do
+        {:ok, expression} -> expression
+        {:error, {why, node}} -> refuse!(node, why)
+      end
 
     case Ash.Filter.hydrate_refs(expression, %{resource: source, public?: false}) do
       {:ok, hydrated} ->
@@ -170,12 +200,19 @@ defmodule AshStrangler.Translate do
   end
 
   defp lens!(lenses, name) do
+    case fetch_lens(lenses, name) do
+      {:ok, lens} -> lens
+      {:error, {why, node}} -> refuse!(node, why)
+    end
+  end
+
+  defp fetch_lens(lenses, name) do
     case Map.get(lenses, name) do
       %Lens{forward: forward} = lens when not is_nil(forward) or lens.combinator == :unmapped ->
-        lens
+        {:ok, lens}
 
       _ ->
-        refuse!(name, "it has no forward lens")
+        {:error, {"it has no forward lens", name}}
     end
   end
 
@@ -225,39 +262,57 @@ defmodule AshStrangler.Translate do
 
   # The lens expression is a closed node set; the SQL printer renders it, this
   # renders it to plain Ash expression nodes. Only `strangler_case` has no Ash
-  # spelling and becomes an `if` chain; a node with no Ash equivalent is refused.
-  defp ash_expression!(expression) do
-    Expr.map(expression, fn
-      %Ash.Query.Call{name: :strangler_case, args: [subject, pairs, default]} ->
-        otherwise = if default == :none, do: nil, else: default
+  # spelling and becomes an `if` chain; a node with no Ash equivalent is refused,
+  # the first one met bottom-up and left to right, as `{:error, {why, node}}`.
+  @doc false
+  @spec ash_expression(term()) :: {:ok, term()} | {:error, {String.t(), term()}}
+  def ash_expression(expression) do
+    case refusal(expression) do
+      nil -> {:ok, Expr.map(expression, &ash_node/1)}
+      {why, node} -> {:error, {why, node}}
+    end
+  end
 
-        pairs
-        |> Enum.reverse()
-        |> Enum.reduce(otherwise, fn {match, result}, rest ->
-          condition = call(:==, [subject, match], true)
-          call(:if, [condition, [do: result, else: rest]], false)
-        end)
+  # The first node, children before their parent and arguments left to right, that has
+  # no Ash spelling.
+  defp refusal(%Ash.Query.Call{args: args} = call), do: refusal_of(args) || call_refusal(call)
 
-      %Ash.Query.Call{name: name} = call
-      when name in [
-             :strangler_ext,
-             :strangler_ext_state,
-             :strangler_hold,
-             :strangler_touch,
-             :strangler_v8,
-             :strangler_v8_part,
-             :at_zone,
-             :fragment
-           ] ->
-        refuse!(call, "#{name} has no Ash expression")
+  defp refusal(%Ash.Query.BooleanExpression{left: left, right: right}),
+    do: refusal(left) || refusal(right)
 
-      %Ash.Query.Call{name: :type, args: [_value, type | _]} = call when is_binary(type) ->
-        refuse!(call, "a cast to the Postgres type #{inspect(type)}")
+  defp refusal(%Ash.Query.Not{expression: inner}), do: refusal(inner)
+  defp refusal(%Ash.Query.Exists{expr: inner}), do: refusal(inner)
+  defp refusal(%Ash.CustomExpression{expression: inner}), do: refusal(inner)
+  defp refusal(list) when is_list(list), do: refusal_of(list)
+  defp refusal({key, value}) when is_atom(key), do: refusal(value)
+  defp refusal(_other), do: nil
 
-      other ->
-        other
+  defp refusal_of([]), do: nil
+  defp refusal_of([node | rest]), do: refusal(node) || refusal_of(rest)
+
+  defp call_refusal(%Ash.Query.Call{name: name} = call) when name in @no_ash_spelling,
+    do: {Atom.to_string(name) <> " has no Ash expression", call}
+
+  # A Postgres type name is a plain identifier, so `inspect/1`'s escaping never applies:
+  # quoting it is `inspect(type)`.
+  defp call_refusal(%Ash.Query.Call{name: :type, args: [_value, type | _]} = call)
+       when is_binary(type),
+       do: {"a cast to the Postgres type \"" <> type <> "\"", call}
+
+  defp call_refusal(_call), do: nil
+
+  defp ash_node(%Ash.Query.Call{name: :strangler_case, args: [subject, pairs, default]}) do
+    otherwise = if default == :none, do: nil, else: default
+
+    pairs
+    |> Enum.reverse()
+    |> Enum.reduce(otherwise, fn {match, result}, rest ->
+      condition = call(:==, [subject, match], true)
+      call(:if, [condition, [do: result, else: rest]], false)
     end)
   end
+
+  defp ash_node(other), do: other
 
   defp call(name, args, operator?),
     do: %Ash.Query.Call{name: name, args: args, operator?: operator?, relationship_path: []}
