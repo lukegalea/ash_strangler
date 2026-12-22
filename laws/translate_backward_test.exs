@@ -55,16 +55,16 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
 
   Not proved, and not claimed:
 
-    * That `Translate.filter/3` takes the rewrite only where the laws allow: the walk over
-      `and`, `or`, `not` and every other node is Ash glue (`Ash.Filter.map/2` below a node that
-      is not rewritten), measured by `eval_test.exs` on rows with a status outside the table, a
-      table with a repeated modern value and each shape of filter, not proved. Neither are the
-      literal check, `MapSet` wrapping, `hydrate_refs/2` and the node rewrite.
+    * That `Translate.filter/3` takes the rewrite only where the laws allow: that the walk offers
+      it a comparison only through `and` and `or`, never under `not` or in a call, and only for a
+      literal right side, is `translate_filter_walk_test.exs`'s (for any rewrite). Not proved
+      here: `hydrate_refs/2` and the node rewrite itself, which these laws are about.
     * Non-boolean contexts: the laws say nothing about a comparison used as an operand of a call
       or of `==`, which the walk leaves to forward substitution.
-    * Refusal: `exists/2`, `parent/1`, a relationship reference, `fragment` and the
-      `:strangler_*` calls are refused by `Translate.filter/3`, never dropped. That is the walk
-      plus a throw; there is no model of it here.
+    * Refusal: `exists/2`, `parent/1`, a relationship reference and a struct the walk does not
+      know are refused by `Translate.filter/3` wherever they stand, never dropped
+      (`translate_filter_walk_test.exs`); `fragment` and the `:strangler_*` calls in a forward
+      expression are `translate_refusal_test.exs`'s.
     * That forward substitution's SQL or Ash rendering equals `Eval`'s evaluation: measured by
       the differential property test, not proved. `Translate.sort/2` and the forward-expression refusal are in `translate_refusal_test.exs`.
     * Other table sizes, atom or text values for `decode` and `negate` (a `decode` table over
