@@ -66,7 +66,7 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
       `:strangler_*` calls are refused by `Translate.filter/3`, never dropped. That is the walk
       plus a throw; there is no model of it here.
     * That forward substitution's SQL or Ash rendering equals `Eval`'s evaluation: measured by
-      the differential property test, not proved. `Translate.sort/2` is not claimed.
+      the differential property test, not proved. `Translate.sort/2` and the forward-expression refusal are in `translate_refusal_test.exs`.
     * Other table sizes, atom or text values for `decode` and `negate` (a `decode` table over
       atoms or text is not proved; `rename` is), floats, `Decimal`, dates, `in` lists of other
       lengths, duplicate literals.
