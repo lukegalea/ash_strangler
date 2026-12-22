@@ -47,9 +47,9 @@ defmodule AshStrangler.Laws.LensCollapseRoundTripTest do
   Not proven, and therefore not claimed:
 
     * the update path: `put` with a `prior:` row where a column is held (`strangler_hold` reads the
-      stored row), `touch()` (needs a clock), `representation:` and `derived:` states,
-      guards over non-boolean columns, comparisons other than `== true`, `fragment`, and columns
-      holding structs, dates or text.
+      stored row) is proved in `LensCollapseUpdateTest`. `touch()` (needs a clock),
+      `representation:` and `derived:` states, guards over non-boolean columns, comparisons other
+      than `== true`, `fragment`, and columns holding structs, dates or text are not.
     * `collapse_lens/2` as a whole: that it stores `collapse_forward/1` as `forward:`, its `sources`
       (the field-forbidden check runs over them) and `invertible`. `invertible: :yes` is not
       what `collapse_all_read_back` says: the library marks every plain collapse invertible, and a
