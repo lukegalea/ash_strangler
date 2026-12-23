@@ -159,6 +159,8 @@ Then add `:ash_strangler` to `import_deps` in `.formatter.exs`, or run `mix ash_
 
 <!-- package-card:journeys:start -->
 
+- [Work with the old system's people](https://github.com/lukegalea/ash_enterprise/blob/main/docs/journeys/en/work_with_the_old_systems_people.md)
+
 A worked example that CI runs: [`test/ash_strangler/round_trip_test.exs`](test/ash_strangler/round_trip_test.exs).
 
 <!-- package-card:journeys:end -->
