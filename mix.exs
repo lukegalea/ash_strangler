@@ -182,6 +182,7 @@ defmodule AshStrangler.MixProject do
       extras: [
         {"README.md", title: "Home"},
         "LICENSE",
+        "documentation/topics/tour.md",
         "documentation/topics/how-it-works.md",
         "documentation/topics/shared-rows.md",
         "documentation/topics/out-of-resource-mappings.md",

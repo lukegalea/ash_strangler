@@ -1,0 +1,97 @@
+{
+  "status": {
+    "stage": "early",
+    "note": "Alpha, 0.x. v0.4.0 is tagged and main carries unreleased changes."
+  },
+  "spectrum": {
+    "rung": "declaration",
+    "note": "The mapping is declared once and checked before it runs."
+  },
+  "links": {
+    "domain_map": "https://github.com/lukegalea/ash_enterprise/blob/main/docs/DOMAIN-MAP.md",
+    "spectrum": "https://github.com/lukegalea/ash_enterprise/blob/main/docs/manifesto/08-models-observe-declarations-decide.md#the-spectrum"
+  },
+  "works_with": [
+    {
+      "package": "ash_postgres",
+      "enables": "The views, triggers, indexes and migrations over the legacy tables.",
+      "evidence": "lib/ash_strangler/migration.ex"
+    },
+    {
+      "package": "ash_state_machine",
+      "enables": "A lifecycle collapsed from legacy flags, checked against the state machine.",
+      "evidence": "lib/ash_strangler/verifiers/verify_state_machine_backed.ex"
+    },
+    {
+      "package": "ash_archival",
+      "enables": "Archive and cascade behaviour carried through to the legacy rows.",
+      "evidence": "lib/ash_strangler/verifiers/verify_archival.ex"
+    },
+    {
+      "package": "ash_events",
+      "enables": "Replay is refused while rows are shared, when the host calls the guard.",
+      "evidence": "lib/ash_strangler/ash_events.ex"
+    },
+    {
+      "package": "ash_provenance",
+      "enables": "\"Where did this value come from?\" answered for a facade's field.",
+      "evidence": "lib/ash_strangler/facade/explain.ex"
+    },
+    {
+      "package": "ash_diagram",
+      "enables": "Diagrams of the mapping, generated from the declaration.",
+      "evidence": "lib/ash_strangler/diagram/mapping.ex"
+    },
+    {
+      "package": "ash_journeys",
+      "enables": "A journey can wait until a change is visible on the other side.",
+      "evidence": "lib/ash_strangler/visibility.ex"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "`strangler do … end`",
+      "kind": "DSL on a resource: the mapping and its phase",
+      "evidence": "lib/ash_strangler/resource.ex"
+    },
+    {
+      "name": "Twin, union, derived, facade, estate and key kinds",
+      "kind": "further DSLs for legacy shapes",
+      "evidence": "lib/ash_strangler/twin.ex"
+    },
+    {
+      "name": "`mix ash_strangler.gen.twin`",
+      "kind": "mix task: read a legacy relation into a resource",
+      "evidence": "lib/mix/tasks/ash_strangler.gen.twin.ex"
+    },
+    {
+      "name": "`mix ash_strangler.check`",
+      "kind": "mix task: test the new model against the legacy data",
+      "evidence": "lib/mix/tasks/ash_strangler.check.ex"
+    },
+    {
+      "name": "`mix ash_strangler.gen.migration`",
+      "kind": "mix task: build the compatibility layer",
+      "evidence": "lib/mix/tasks/ash_strangler.gen.migration.ex"
+    },
+    {
+      "name": "`mix ash_strangler.gen.diagram`",
+      "kind": "mix task: draw the mapping",
+      "evidence": "lib/mix/tasks/ash_strangler.gen.diagram.ex"
+    },
+    {
+      "name": "`AshStrangler.Listener`",
+      "kind": "process: legacy writes become Ash notifications",
+      "evidence": "lib/ash_strangler/listener.ex"
+    }
+  ],
+  "example": "test/ash_strangler/round_trip_test.exs",
+  "limits": [
+    "One database and one transaction. A new schema in a different database needs change data capture instead.",
+    "Notifications are at-most-once and held in memory. Use the change ledger when a legacy write must be ingested.",
+    "With the ledger on, the legacy application's write includes an insert into your table.",
+    "The last phase, decommissioned, is one-way.",
+    "A mapping that needs triggers cannot take upserts, so AshAuthentication's `oauth2` and `oidc` strategies cannot be used on it.",
+    "Columns reached through a relationship are read-only, and a `has_many` in a mapping is refused."
+  ]
+}
