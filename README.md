@@ -119,6 +119,9 @@ Then add `:ash_strangler` to `import_deps` in `.formatter.exs`, or run `mix ash_
 - Elixir 1.20 or later, and Ash 3.39 or later.
 - PostgreSQL. CI runs PostgreSQL 16.
 - `ash_postgres` is an optional dependency, but SQL generation needs it: add it to your own deps.
+- Two PostgreSQL extensions, when the mapping uses them: `uuid-ossp` for a `:uuid_v5` key (the view calls
+  `uuid_generate_v5`), and `citext` for a `:ci_string` attribute. The example above uses both. List them in
+  your repo's `installed_extensions/0`.
 
 ## Works with
 
