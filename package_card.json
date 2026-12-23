@@ -85,6 +85,12 @@
       "evidence": "lib/ash_strangler/listener.ex"
     }
   ],
+  "journeys": [
+    {
+      "title": "Work with the old system's people",
+      "page": "https://github.com/lukegalea/ash_enterprise/blob/main/docs/journeys/en/work_with_the_old_systems_people.md"
+    }
+  ],
   "example": "test/ash_strangler/round_trip_test.exs",
   "limits": [
     "One database and one transaction. A new schema in a different database needs change data capture instead.",
