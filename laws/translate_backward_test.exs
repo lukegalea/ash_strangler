@@ -291,12 +291,12 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
         have hx := Elixir.AshStrangler.LensRT.dec3_of _ l1 l2 rx
         obtain ⟨r1, o1, w1⟩ := Elixir.AshStrangler.TranslateRT.dec_agree_cmp d l1 l2 m1 m2 hm hl "==" rfl _ hx a ha
         obtain ⟨r3, o3, w3⟩ := Elixir.AshStrangler.TranslateRT.dec_agree_in d l1 l2 m1 m2 hm hl _ hx a b ha hb
-        have pa : Elixir.AshStrangler.Translate.Backward.«plan/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (Elixir.AshStrangler.LensRT.decL l1 l2 m1 m2) (Lynx.Term.atom "==") (Lynx.Term.integer a) = .ok (Lynx.Term.tuple #[Lynx.Term.atom "ok", Lynx.Term.atom "c", Lynx.Term.integer (if a = m1 then l1 else l2)]) := by rcases ha with rfl | rfl <;> simp [Elixir.AshStrangler.TranslateRT.plan_dec_m1, Elixir.AshStrangler.TranslateRT.plan_dec_m2, hm, hm.symm]
+        have pa : Elixir.AshStrangler.Translate.Backward.«plan/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 14)) (Elixir.AshStrangler.LensRT.decL l1 l2 m1 m2) (Lynx.Term.atom "==") (Lynx.Term.integer a) = .ok (Lynx.Term.tuple #[Lynx.Term.atom "ok", Lynx.Term.atom "c", Lynx.Term.integer (if a = m1 then l1 else l2)]) := by rcases ha with rfl | rfl <;> simp [Elixir.AshStrangler.TranslateRT.plan_dec_m1, Elixir.AshStrangler.TranslateRT.plan_dec_m2, hm, hm.symm, hl, hl.symm]
         simp only [Lynx.apply, «decode_exact:ensures/7»]
         simp only [bind, Except.bind, pure, Except.pure]
         rw [Elixir.AshStrangler.TranslateRT.dec_lens_eq14 d l1 l2 m1 m2]
         simp only [bind, Except.bind, pure, Except.pure]
-        simp only [pa, Elixir.AshStrangler.TranslateRT.plan_dec_ne d l1 l2 m1 m2 (Lynx.Term.integer a), Elixir.AshStrangler.TranslateRT.plan_dec_list d l1 l2 m1 m2 a b hm ha hb]
+        simp only [pa, Elixir.AshStrangler.TranslateRT.plan_dec_ne d l1 l2 m1 m2 (Lynx.Term.integer a), Elixir.AshStrangler.TranslateRT.plan_dec_list d l1 l2 m1 m2 a b hm ha hb hl]
         by_cases hA : a = m1 <;> by_cases hB : b = m1 <;> simp_all [«legacy/4», Elixir.AshStrangler.LensRT.dec_classify, Lynx.Except.andAlso]
         ⟩
       """
@@ -382,11 +382,12 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
         have h1 := Elixir.AshStrangler.LensRT.ne_of _ _ rne3
         have h2 := Elixir.AshStrangler.LensRT.ne_of _ _ rne4
         have hm := Elixir.AshStrangler.LensRT.ne_of _ _ rne2
+        have hl := Elixir.AshStrangler.LensRT.ne_of _ _ rne1
         simp only [Lynx.apply, «decode_unencodable:ensures/5»]
         simp only [bind, Except.bind, pure, Except.pure]
         rw [Elixir.AshStrangler.TranslateRT.dec_lens_eq14 d l1 l2 m1 m2]
         simp only [bind, Except.bind, pure, Except.pure]
-        simp only [Elixir.AshStrangler.TranslateRT.plan_dec_o d l1 l2 m1 m2 w h1 h2 hm, Elixir.AshStrangler.TranslateRT.plan_dec_o_l d l1 l2 m1 m2 w h1 h2 hm, Elixir.AshStrangler.TranslateRT.plan_dec_o_r d l1 l2 m1 m2 w h1 h2 hm]
+        simp only [Elixir.AshStrangler.TranslateRT.plan_dec_o d l1 l2 m1 m2 w h1 h2 hm hl, Elixir.AshStrangler.TranslateRT.plan_dec_o_l d l1 l2 m1 m2 w h1 h2 hm hl, Elixir.AshStrangler.TranslateRT.plan_dec_o_r d l1 l2 m1 m2 w h1 h2 hm hl]
         simp [Lynx.Except.andAlso]
         ⟩
       """
@@ -477,12 +478,13 @@ defmodule AshStrangler.Laws.TranslateBackwardTest do
         obtain ⟨m2, rfl⟩ := Elixir.AshStrangler.LensRT.isint_of _ rm2
         obtain ⟨p1, p2, p3⟩ := Elixir.AshStrangler.TranslateRT.plan_nil d
         have hm := Elixir.AshStrangler.LensRT.ne_of _ _ rne2
-        obtain ⟨q1, q2, q3⟩ := Elixir.AshStrangler.TranslateRT.plan_nil_list d vv s hs l1 l2 m1 m2 hm
+        have hl := Elixir.AshStrangler.LensRT.ne_of _ _ rne1
+        obtain ⟨q1, q2, q3⟩ := Elixir.AshStrangler.TranslateRT.plan_nil_list d vv s hs l1 l2 m1 m2 hm hl
         simp only [Lynx.apply, «nil_never_rewritten:ensures/6»]
         simp only [Elixir.AshStrangler.LensRT.ren_lens_eq, Elixir.AshStrangler.LensRT.neg_lens_eq, bind, Except.bind, pure, Except.pure]
         rw [Elixir.AshStrangler.TranslateRT.dec_lens_eq14 d l1 l2 m1 m2]
         simp only [bind, Except.bind, pure, Except.pure]
-        simp only [p1, p2, p3 l1 l2 m1 m2 hm, q1, q2, q3]
+        simp only [p1, p2, p3 l1 l2 m1 m2 hm hl, q1, q2, q3]
         simp [Lynx.Except.andAlso]
         ⟩
       """
