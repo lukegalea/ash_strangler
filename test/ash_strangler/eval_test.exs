@@ -496,6 +496,24 @@ defmodule AshStrangler.EvalTest do
       end
     end
 
+    test "a decode table with one legacy value for two modern values selects the rows the façade shows" do
+      # The façade reads the first entry for `:open`, so `:finished` is never shown for it;
+      # the put of `:finished` names `:open` too, and a rewrite to `status == :open` would
+      # select rows the façade shows as `:new`.
+      table = [{:open, :new}, {:open, :finished}, {:done, :dropped}]
+      statuses = [:open, :done, :weird]
+
+      for {expression, front} <- [
+            {expr(state == :finished), &(&1 == :finished)},
+            {expr(state == :new), &(&1 == :new)},
+            {expr(state in [:finished, :dropped]), &(&1 in [:finished, :dropped])},
+            {expr(state != :new), &(not is_nil(&1) and &1 != :new)}
+          ] do
+        {selected, expected} = decode_selects(table, statuses, expression, front)
+        assert selected == expected, "#{inspect(expression)} selects other rows than the façade"
+      end
+    end
+
     test "a reference the lens has no forward for is refused, never dropped" do
       assert {:error, {:untranslatable, {"it has no forward lens", :title}}} =
                AshStrangler.Translate.filter(

@@ -53,12 +53,13 @@ defmodule AshStrangler.Translate.Backward do
   def plan(_lens, _operator, _literals), do: :error
 
   # A decode's `!=` is never exact (see the moduledoc), and a decode is exact for the
-  # other two only when its modern values are pairwise distinct. The pairs are read
-  # from the reverse expression, which is the table `encode_all/3` searches.
+  # other two only when its modern values are pairwise distinct and its legacy values
+  # are too. The pairs, `{modern, legacy}`, are read from the reverse expression, which
+  # is the table `encode_all/3` searches.
   defp rewritable?(:decode, :!=, _backward), do: false
 
   defp rewritable?(:decode, _operator, %{args: [_subject, pairs, _default]}),
-    do: distinct_modern?(pairs)
+    do: distinct_modern?(pairs) and distinct_legacy?(pairs)
 
   defp rewritable?(_combinator, _operator, _backward), do: true
 
@@ -72,24 +73,31 @@ defmodule AshStrangler.Translate.Backward do
   defp modern_in?([{other, _legacy} | rest], modern),
     do: other == modern or modern_in?(rest, modern)
 
-  defp encode_all(lens, column, values) do
-    values
-    |> Enum.reduce_while({:ok, []}, fn
-      nil, _acc ->
-        {:halt, :error}
+  defp distinct_legacy?([]), do: true
 
-      value, {:ok, acc} ->
-        # The write expressions of the exact combinators never read the clock; `now: nil`
-        # keeps `put` from asking for it, so the answer depends on the lens and the
-        # literal alone.
-        case Eval.put(lens, %{lens.attribute => value}, now: nil) do
-          {:ok, [{^column, encoded}]} when not is_nil(encoded) -> {:cont, {:ok, [encoded | acc]}}
-          _ -> {:halt, :error}
-        end
-    end)
-    |> case do
-      {:ok, acc} -> {:ok, Enum.reverse(acc)}
-      :error -> :error
+  defp distinct_legacy?([{_modern, legacy} | rest]),
+    do: not legacy_in?(rest, legacy) and distinct_legacy?(rest)
+
+  defp legacy_in?([], _legacy), do: false
+
+  defp legacy_in?([{_modern, other} | rest], legacy),
+    do: other == legacy or legacy_in?(rest, legacy)
+
+  # Each literal is put through the lens; the first that is `nil` or has no source value
+  # makes the whole answer `:error`. The write expressions of the exact combinators never
+  # read the clock; `now: nil` keeps `put` from asking for it, so the answer depends on
+  # the lens and the literal alone.
+  defp encode_all(_lens, _column, []), do: {:ok, []}
+  defp encode_all(_lens, _column, [nil | _rest]), do: :error
+
+  defp encode_all(lens, column, [value | rest]) do
+    case Eval.put(lens, %{lens.attribute => value}, now: nil) do
+      {:ok, [{^column, encoded}]} when not is_nil(encoded) ->
+        with {:ok, encoded_rest} <- encode_all(lens, column, rest),
+             do: {:ok, [encoded | encoded_rest]}
+
+      _ ->
+        :error
     end
   end
 end
