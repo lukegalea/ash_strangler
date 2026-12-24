@@ -322,6 +322,41 @@ pending --> archived: archive
 
 </details>
 
+## Formal verification
+
+A growing part of this package's behaviour is pinned by machine-checked proofs. Each file in
+`laws/` declares *laws* — precise statements of what a function must do — and a Lean proof
+checks them against the real implementation, which Lynx translates mechanically from the
+Elixir source. A law that passes holds for every input in its stated domain, not just the
+cases a hand-written test thought of.
+
+Run them with:
+
+```sh
+LYNX_CACHE=0 MIX_ENV=laws mix test laws --only laws
+```
+
+What is covered today, and what each result means for you:
+
+- **Decode round trips** (`lens_round_trip`, `lens_decode_general`, `decode_bits`,
+  `nil_parts`, `round_trip_*`). Every facade value written through a decode lens reads back
+  as the same modern value, at every supported width, with or without nil parts, and the
+  legacy encoding never loses information on the proved domains.
+- **Inversion and obligations** (`inversion_arms`, `inversion_decode`,
+  `decode_obligations*`). The backward plan a `where` clause takes is total: it either
+  produces an exact predicate over the legacy columns or refuses, and the obligations a
+  lens declares are the ones the executor checks.
+- **Translate's filter walk** (`translate_backward` and the filter-walk laws its moduledoc
+  points to). A filter the translator cannot fully translate is *refused, never silently
+  dropped*: every refused node is reported, and a translated filter holds no facade
+  reference the source cannot run.
+- **Scalar evaluation** (`eval_chain`, `eval_null`, `estate_writers`). The evaluator's
+  chain semantics and null handling match the declared scalar contracts.
+
+Each law file's moduledoc lists what is *not* proved, so the edges of every guarantee are
+written down next to the code that carries them. Proof scripts live beside the sources
+they verify; nothing here adds a runtime dependency — the laws run in CI, not in your app.
+
 ## What it does not do
 
 <!-- package-card:limits:start -->
