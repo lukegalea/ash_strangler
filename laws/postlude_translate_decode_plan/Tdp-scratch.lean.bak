@@ -795,4 +795,143 @@ theorem enc_gen (ps : List (Term × Term)) (m : Term) (cm : Canonical m)
         simp [hit, swapP, List.find?_cons, h]
       simp [Lynx.Except.guard, hh, encT, ih', Term.false]
 
+noncomputable def encsL (ps : List (Term × Term)) : List Term → Option (List Term)
+  | [] => some []
+  | m :: ms =>
+    match hit m (swapP ps) with
+    | none => none
+    | some p => (encsL ps ms).map (fun ls => p.2 :: ls)
+
+theorem encs_bridge (ps : List (Term × Term)) (ms : List Term) (hd : Dom ps)
+    (cms : ∀ m ∈ ms, Canonical m) :
+    «encs/2» (encP ps) (T ms)
+      = .ok (match encsL ps ms with
+        | some ls => T ls
+        | none => Term.atom "error") := by
+  induction ms with
+  | nil => simp [«encs/2», encP, T, encsL]
+  | cons m ms ih =>
+    have ih' := ih (fun q hq => cms q (List.mem_cons_of_mem _ hq))
+    have cm'ps : ∀ q ∈ ps, Canonical q.2 := fun q hq => by
+      obtain ⟨s, hs, -, -, -⟩ := hd q hq |>.2
+      rw [hs]
+      exact Canonical.atom s
+    have hc := enc_gen ps m (cms m (by simp)) cm'ps
+    simp only [encP, T, Term.list_cons, List.map_cons] at hc
+    simp only [encP, T, Term.list_cons, «encs/2», hc]
+    cases hh : hit m (swapP ps) with
+    | none =>
+      have e1 : encT ps m = Term.atom "nil" := by rw [encT, hh]
+      rw [e1] at hc
+      rw [show encsL ps (m :: ms) = none from by simp [encsL, hh]]
+      simp [hc, e1]
+    | some p =>
+      have e1 : encT ps m = p.2 := by rw [encT, hh]
+      rw [e1] at hc
+      have hp2 : p.2 ≠ Term.atom "nil" := by
+        obtain ⟨r, hr', heq⟩ := List.mem_map.mp (hit_spec (swapP ps) m p hh).1
+        obtain ⟨n, hn⟩ := hd r hr' |>.1
+        have hn2 : p.snd = Term.integer n := by rw [← heq]; exact hn
+        exact fun e => by rw [hn2] at e; simp at e
+      rw [show encsL ps (m :: ms) = Option.map (fun ls => p.2 :: ls) (encsL ps ms) from by
+        simp [encsL, hh]]
+      rw [hc, e1]
+      cases hL : encsL ps ms with
+      | none =>
+        simp only [hL, encP, T, Term.list_cons, List.map_cons] at ih'
+        simp [ih', hp2]
+      | some ls =>
+        simp only [hL, encP, T, Term.list_cons, List.map_cons] at ih'
+        simp [ih', T]
+
+abbrev ctxN (v : Term) : Term := Term.map
+  [(Term.atom "ref", Term.function Bool.false "Elixir.AshStrangler.Eval" "-put/3-fun-0-" 1 #[Term.map [(Term.atom "a", v)]]),
+   (Term.atom "now", Term.atom "nil"), (Term.atom "prior", Term.atom "nil")]
+
+theorem ref_aN (d : Nat) (v : Term) (hv : Plain v) :
+    Elixir.AshStrangler.Eval.«eval/2» (DT (d + 2)) (refT "a") (ctxN v) = .ok v := by
+  rw [show d + 2 = (d + 1) + 1 from rfl, eval_succ_s]
+  simp [Elixir.AshStrangler.Eval.«eval/2», Lynx.Dispatcher.step, Lynx.Term.getMapKeys, refT, Elixir.AshStrangler.Eval.«-put/3-fun-0-/2», Lynx.Dispatcher.lookup, Lynx.Dispatcher.find,
+    fetch_plain _ "a" v hv, Lynx.Term.mapLookup]
+
+theorem put_nil_gen (d : Nat) (ps : List (Term × Term)) (v : Term) (hv : Sc v)
+    (hl : ∀ p ∈ swapP ps, Lit p.1)
+    (hr : ∀ p ∈ swapP ps, Lit p.2)
+    (hc : ∀ p ∈ swapP ps, ∃ s : String, Elixir.AshStrangler.Eval.«compare/3» (Term.atom "==") v p.1 = .ok (Term.atom s) ∧
+        (s = "true" ∨ s = "false" ∨ s = "nil") ∧ (s = "true" ↔ v = p.1)) :
+    Elixir.AshStrangler.Eval.«put/3» (DT (d + 14)) (decLG ps) (Term.map [(Term.atom "a", v)])
+        (Term.list [Term.tuple #[Term.atom "now", Term.atom "nil"]])
+      = .ok (Term.tuple #[Term.atom "ok", Term.list [Term.tuple #[Term.atom "c",
+          match hit v (swapP ps) with | some p => p.2 | none => Term.atom "nil"]]]) := by
+  have hp := plain_of_sc hv
+  have hcase := eval_case_gen (d + 10) "a" (swapP ps) (ctxN v) v (ref_aN (d + 10) v hp) hl hr hc
+  simp (config := {maxSteps := 600000}) [decLG, Elixir.AshStrangler.Eval.«put/3», Elixir.Keyword.«get_lazy/3», Elixir.AshStrangler.Eval.«context/2», Elixir.AshStrangler.Eval.«-put/3-fun-0-/2», Elixir.AshStrangler.Eval.«-put/3-fun-1-/2», Elixir.Keyword.«get/2», Elixir.Keyword.«get/3», Lynx.Term.mapLookup, Lynx.Term.mapPut, Lynx.Term.getMapKeys, Lynx.Dispatcher.step, Lynx.Dispatcher.lookup, Lynx.Dispatcher.find, Erlang.erlang.«is_function/2», Erlang.erlang.«is_list/1», Erlang.lists.«keyfind/3», Lynx.Except.tryWith_ok, Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2», Erlang.maps.«put/3»]
+  rw [show d + 13 = d + 10 + 3 from rfl, hcase]
+  simp [Term.list]
+
+theorem encode_all_enc (d : Nat) (ps : List (Term × Term)) (ms : List Term)
+    (hd : Dom ps) (hsc : ∀ m ∈ ms, ∃ s : String, m = Term.atom s ∧ s ≠ "nil" ∧ s ≠ "true" ∧ s ≠ "false") :
+    Elixir.AshStrangler.Translate.Backward.«encode_all/3» (DT (d + 14)) (decLG ps) (Term.atom "c") (T ms)
+      = .ok (match encsL ps ms with
+        | some ls => Term.tuple #[Term.atom "ok", T ls]
+        | none => Term.atom "error") := by
+  have hl : ∀ q ∈ swapP ps, Lit q.1 := by
+    intro q hq
+    obtain ⟨r, hr', heq⟩ := List.mem_map.mp hq
+    obtain ⟨s, hs, -, -, -⟩ := hd r hr' |>.2
+    refine lit_of_sc (Or.inr (Or.inl ⟨s, ?_⟩))
+    have h1 : q.1 = r.2 := heq.symm ▸ rfl
+    rw [h1]
+    exact hs
+  have hr : ∀ q ∈ swapP ps, Lit q.2 := by
+    intro q hq
+    obtain ⟨r, hr', heq⟩ := List.mem_map.mp hq
+    obtain ⟨n, hn⟩ := hd r hr' |>.1
+    refine lit_of_sc (Or.inl ⟨n, ?_⟩)
+    have h1 : q.2 = r.1 := heq.symm ▸ rfl
+    rw [h1]
+    exact hn
+  induction ms with
+  | nil => simp [Elixir.AshStrangler.Translate.Backward.«encode_all/3», encsL, T]
+  | cons m ms ih =>
+    have hcq : ∀ q ∈ swapP ps, ∃ s : String, Elixir.AshStrangler.Eval.«compare/3» (Term.atom "==") m q.1 = .ok (Term.atom s) ∧
+        (s = "true" ∨ s = "false" ∨ s = "nil") ∧ (s = "true" ↔ m = q.1) := by
+      intro q hq
+      obtain ⟨r, hr', heq⟩ := List.mem_map.mp hq
+      obtain ⟨s, hs, -, -, -⟩ := hd r hr' |>.2
+      obtain ⟨t, ht, -, -, -⟩ := hsc m (by simp)
+      refine cmp_gen m r.snd (Or.inr (Or.inl ⟨t, ht⟩)) (Or.inr (Or.inl ⟨s, hs⟩))
+        (by simp [hs]) ?_
+      rw [heq.symm]
+      simp [ht, hs]
+    have hvm : Sc m := by
+      obtain ⟨t, ht, -, -, -⟩ := hsc m (by simp)
+      exact Or.inr (Or.inl ⟨t, ht⟩)
+    have ih' := ih (fun q hq => hsc q (List.mem_cons_of_mem _ hq))
+    have hp := put_nil_gen d ps m hvm hl hr hcq
+    simp only [Elixir.AshStrangler.Translate.Backward.«encode_all/3», T, Term.list_cons]
+    cases hh : hit m (swapP ps) with
+    | none =>
+      rw [hh] at hp
+      rw [show encsL ps (m :: ms) = none from by simp [encsL, hh]]
+      simp [Elixir.AshStrangler.Translate.Backward.«encode_all/3», hp, T]
+    | some q =>
+      rw [hh] at hp
+      have hq2 : q.2 ≠ Term.atom "nil" := by
+        obtain ⟨r, hr', heq⟩ := List.mem_map.mp (hit_spec (swapP ps) m q hh).1
+        obtain ⟨n, hn⟩ := hd r hr' |>.1
+        have hn2 : q.snd = Term.integer n := by rw [← heq]; exact hn
+        exact fun e => by rw [hn2] at e; simp at e
+      rw [show encsL ps (m :: ms) = Option.map (fun ls => q.2 :: ls) (encsL ps ms) from by
+        simp [encsL, hh]]
+      cases hL : encsL ps ms with
+      | none =>
+        rw [hL] at ih'
+        simp [Elixir.AshStrangler.Translate.Backward.«encode_all/3», hp, ih', hq2, T,
+          ceq (Canonical.atom "c") (Canonical.atom "c"), Term.true, Term.false]
+      | some ls =>
+        rw [hL] at ih'
+        simp [Elixir.AshStrangler.Translate.Backward.«encode_all/3», hp, ih', hq2, T,
+          ceq (Canonical.atom "c") (Canonical.atom "c"), Term.true, Term.false]
+
 end Elixir.AshStrangler.TranslateDecodePlan
