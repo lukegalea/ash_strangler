@@ -683,4 +683,116 @@ theorem dom_lits {ps : List (Term × Term)} (hd : Dom ps) :
       obtain ⟨s, hs, -, -, -⟩ := hd p hp |>.2
       exact Or.inr (Or.inl ⟨s, hs⟩))
 
+theorem nodup_inj {α β : Type} (f : α → β) (ps : List α) (h : (ps.map f).Nodup) {p q : α}
+    (hp : p ∈ ps) (hq : q ∈ ps) (e : f p = f q) : p = q := by
+  induction ps with
+  | nil => simp at hp
+  | cons a ps ih =>
+    rw [List.map_cons, List.nodup_cons] at h
+    rcases List.mem_cons.mp hp with rfl | hp' <;> rcases List.mem_cons.mp hq with rfl | hq'
+    · rfl
+    · exact absurd (e ▸ List.mem_map_of_mem (f := f) hq') h.1
+    · exact absurd (e.symm ▸ List.mem_map_of_mem (f := f) hp') h.1
+    · exact ih h.2 hp' hq'
+
+theorem legs_bridge (ps : List (Term × Term)) : «legs/1» (encP ps) = .ok (T (keysL ps)) := by
+  induction ps with
+  | nil => simp [«legs/1», encP, keysL, T]
+  | cons p ps ih =>
+    simp only [encP, keysL, T, List.map_cons, Term.list_cons] at ih ⊢
+    simp [«legs/1», ih]
+
+theorem mods_bridge (ps : List (Term × Term)) : «mods/1» (encP ps) = .ok (T (modsL ps)) := by
+  induction ps with
+  | nil => simp [«mods/1», encP, modsL, T]
+  | cons p ps ih =>
+    simp only [encP, modsL, T, List.map_cons, Term.list_cons] at ih ⊢
+    simp [«mods/1», ih]
+
+theorem member_gen {x : Term} (hx : Sc x) {ms : List Term} (hs : ∀ m ∈ ms, Sc m) :
+    «member?/2» x (T ms) = .ok (boolT (decide (x ∈ ms))) := by
+  induction ms with
+  | nil => simp [«member?/2», boolT, Term.false]
+  | cons y ys ih =>
+    have ih' := ih (fun m hm => hs m (by simp [hm]))
+    simp only [T, Term.list_cons] at ih' ⊢
+    simp only [«member?/2», eq2_sc hx (hs y (by simp)), ih', Lynx.Except.orElse, bind,
+      Except.bind, Except.ok]
+    by_cases h : x = y
+    · subst h; simp [boolT, Term.true, Lynx.Except.orElse, bind, Except.bind, ih']
+    · simp [h, boolT, Term.false, Lynx.Except.orElse, bind, Except.bind, ih']
+
+theorem distinct_gen {ms : List Term} (hs : ∀ m ∈ ms, Sc m) :
+    «distinct?/1» (T ms) = .ok (boolT (decide ms.Nodup)) := by
+  induction ms with
+  | nil => simp [«distinct?/1», boolT, Term.true]
+  | cons x xs ih =>
+    have ih' := ih (fun m hm => hs m (List.mem_cons_of_mem _ hm))
+    have hm0 := member_gen (hs x (by simp)) (fun m hm => hs m (List.mem_cons_of_mem _ hm))
+    simp only [T, Term.list_cons] at hm0 ⊢
+    by_cases hx : x ∈ xs
+    · rw [show boolT (decide (x ∈ xs)) = Term.atom "true" from by simp [hx, boolT]] at hm0
+      simp [«distinct?/1», hm0, hx, ih', boolT, Term.true, Term.false, List.nodup_cons]
+    · rw [show boolT (decide (x ∈ xs)) = Term.atom "false" from by simp [hx, boolT]] at hm0
+      simp [«distinct?/1», hm0, hx, ih', boolT, Term.true, Term.false, List.nodup_cons]
+
+theorem modern_in_gen (P : List (Term × Term)) (m : Term) (hm : Sc m)
+    (cp : ∀ p ∈ P, Sc p.1) :
+    Elixir.AshStrangler.Translate.Backward.«modern_in?/2» (encP P) m
+      = .ok (boolT (decide (m ∈ P.map Prod.fst))) := by
+  induction P with
+  | nil => simp [Elixir.AshStrangler.Translate.Backward.«modern_in?/2», encP, boolT, Term.false, T]
+  | cons p P ih =>
+    have hin := ih (fun q hq => cp q (List.mem_cons_of_mem _ hq))
+    simp only [encP, T, Term.list_cons, List.map_cons,
+      Elixir.AshStrangler.Translate.Backward.«modern_in?/2», eq2_sc (cp p (by simp)) hm,
+      Lynx.Except.orElse, bind, Except.bind, Except.ok]
+    simp only [encP, T, Term.list_cons, List.map_cons] at hin
+    by_cases h : p.1 = m
+    · subst h; simp [boolT, Term.true]
+    · rw [hin]
+      simp [h, Ne.symm h, boolT, Term.false, List.mem_cons]
+
+theorem legacy_in_gen (P : List (Term × Term)) (l : Term) (hl : Sc l)
+    (cp : ∀ p ∈ P, Sc p.2) :
+    Elixir.AshStrangler.Translate.Backward.«legacy_in?/2» (encP P) l
+      = .ok (boolT (decide (l ∈ P.map Prod.snd))) := by
+  induction P with
+  | nil => simp [Elixir.AshStrangler.Translate.Backward.«legacy_in?/2», encP, boolT, Term.false, T]
+  | cons p P ih =>
+    have hin := ih (fun q hq => cp q (List.mem_cons_of_mem _ hq))
+    simp only [encP, T, Term.list_cons, List.map_cons,
+      Elixir.AshStrangler.Translate.Backward.«legacy_in?/2», eq2_sc (cp p (by simp)) hl,
+      Lynx.Except.orElse, bind, Except.bind, Except.ok]
+    simp only [encP, T, Term.list_cons, List.map_cons] at hin
+    by_cases h : p.2 = l
+    · subst h; simp [boolT, Term.true]
+    · rw [hin]
+      simp [h, Ne.symm h, boolT, Term.false, List.mem_cons]
+
+noncomputable def encT (ps : List (Term × Term)) (m : Term) : Term :=
+  match hit m (swapP ps) with
+  | some p => p.2
+  | none => Term.atom "nil"
+
+theorem enc_gen (ps : List (Term × Term)) (m : Term) (cm : Canonical m)
+    (cm' : ∀ p ∈ ps, Canonical p.2) :
+    «enc/2» (encP ps) m = .ok (encT ps m) := by
+  induction ps with
+  | nil => simp [«enc/2», encP, T, encT, hit, swapP]
+  | cons p ps ih =>
+    have cp2 := cm' p (by simp)
+    have ih' := ih (fun q hq => cm' q (List.mem_cons_of_mem _ hq))
+    simp only [encP, T, Term.list_cons, List.map_cons] at ih'
+    simp only [encP, T, Term.list_cons, List.map_cons, «enc/2»]
+    by_cases h : m = p.2
+    · subst h
+      rw [show Erlang.erlang.«=:=/2» p.2 p.2 = Except.ok Term.true from by simpa using ceq cm cp2]
+      simp [Lynx.Except.guard, hit, swapP, List.find?_cons, encT, Term.true]
+    · rw [show Erlang.erlang.«=:=/2» m p.2 = Except.ok Term.false from by
+        simpa [h] using ceq cm cp2]
+      have hh : hit m (swapP (p :: ps)) = hit m (swapP ps) := by
+        simp [hit, swapP, List.find?_cons, h]
+      simp [Lynx.Except.guard, hh, encT, ih', Term.false]
+
 end Elixir.AshStrangler.TranslateDecodePlan
