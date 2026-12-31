@@ -49,10 +49,26 @@ jobs:
       - run: mix deps.get
       - run: scripts/pre-ci iron-laws
 
+  # A module or task the usage rules name must exist, and a change to what lib/
+  # offers its callers comes with a change to usage-rules.md, or a commit
+  # trailer saying why not.
+  usage-rules:
+    name: Usage rules keep up with the code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # compares with the base branch
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27.3.4"
+          elixir-version: "1.20.4"
+      - run: scripts/pre-ci usage-rules
+
   # The only required check. A suite that was skipped, failed or cancelled turns it red.
   gate:
     if: always()
-    needs: [lib, iron-laws]
+    needs: [lib, iron-laws, usage-rules]
     runs-on: ubuntu-latest
     steps:
       - env:

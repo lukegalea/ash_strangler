@@ -47,6 +47,11 @@ open it, these rules from it still apply:
 CI calls the shared `ash-project/ash` `ash-ci.yml` workflow, with Postgres 16
 and the REUSE check on. Run `mix test` and `reuse lint` before you finish.
 
+`scripts/check-usage-rules` also fails when a change to what `lib/` offers its
+callers (functions, options, actions, tasks, refusals) leaves `usage-rules.md`
+as it was. Update the rules in the same pull request; only when callers need no
+new rule, end the commit message with `Usage-rules: unchanged, <why>`.
+
 ## Generated sections
 
 This repository does not run `mix usage_rules.sync` today. If it starts to, the

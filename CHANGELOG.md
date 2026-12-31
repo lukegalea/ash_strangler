@@ -17,6 +17,13 @@ Require ash 3.39.1 and update dependencies so `mix hex.audit` is clean: ash (EEF
 
 Requires Elixir 1.20 or later.
 
+### Documentation
+
+- `usage-rules.md` matches the code again: a `collapse` state must read back as
+  itself, a partial `set:` is held rather than refused, what a facade cannot
+  compute, filter or sort, the estate's identity obligations, categories and
+  `delta/2`, and `mix ash_strangler.check --strict`.
+
 ### Bug Fixes
 
 - **A collapse state whose write reads back as another state is refused.** `collapse_lens/2`
