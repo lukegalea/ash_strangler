@@ -17,6 +17,11 @@ Require ash 3.39.1 and update dependencies so `mix hex.audit` is clean: ash (EEF
 
 Requires Elixir 1.20 or later.
 
+### Fixed
+
+- A `read_only?: true` `collapse` no longer crashes `VerifyCollapseReadsBack` at compile
+  time with a `MatchError`. It writes nothing, so there is nothing to read back.
+
 ### Documentation
 
 - `usage-rules.md` matches the code again: a `collapse` state must read back as
