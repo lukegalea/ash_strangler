@@ -23,7 +23,7 @@ export MIX_ENV=test
 
 # Compile first: the Spark formatter plugin loads the compiled extensions.
 all=(compile format credo spark-formatter cheat-sheets unused-deps)
-push=("${all[@]}" iron-laws)
+push=("${all[@]}" iron-laws usage-rules)
 
 step() {
   case "$1" in
@@ -33,6 +33,11 @@ step() {
     spark-formatter) mix spark.formatter --check ;;
     cheat-sheets) mix spark.cheat_sheets --check ;;
     unused-deps) mix deps.unlock --check-unused ;;
+    # A module or task the usage rules name must exist, and a change to what
+    # lib/ offers its callers comes with a change to usage-rules.md, or a
+    # commit trailer saying why not. A copy of lukegalea/ci-kit
+    # usage-rules-check: fix it there.
+    usage-rules) scripts/check-usage-rules ;;
     # Runs under MIX_ENV=dev itself: ash_agent_tools is a dev-only dependency.
     iron-laws) scripts/iron-laws.sh tree ;;
     *)
