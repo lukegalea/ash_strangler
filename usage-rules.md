@@ -212,9 +212,15 @@ incomplete backfill produces missing rows, not an error.
    | an attribute with no legacy source | `constant :attr, expr(...)` | none — read-only by construction |
    | an attribute deliberately unmapped | `unmapped [:a], as: :null, because: "..."` | none |
 
-   A `collapse` clause's `set:` must name **every** legacy column the table
-   touches, in every clause. That is what makes the reverse total and canonical,
-   and it is why there is no "which of the four do I write" question left.
+   Name **every** legacy column the table touches in every `collapse` clause's
+   `set:`. A column a clause leaves out is held (rule 35), so what an update
+   stores depends on the row before it. Each state's write must also read back as
+   that state: the first guard that holds over what `set:` stores is its own (for
+   `:otherwise`, none holds), or the resource is refused, naming the state and the
+   row. Not judged: a collapse with an `{:extension, _}` state or a guard the BEAM
+   cannot run (a `fragment`, an `exists`, a relationship path), a guard over a
+   column no `set:` writes, an update's held columns, and union-branch and facade
+   collapses. Check those yourself.
 
 8. **Writability is derived. `read_only?: true` requires `because:`, and
    `because:` without `read_only?` is refused.** The `because:` text is quoted
@@ -349,7 +355,8 @@ incomplete backfill produces missing rows, not an error.
     `allow_nil? false`, duplicates under a new identity, values that will not cast,
     twin staleness, join fan-out, and every proof obligation the compiler could not
     decide — re-emitted as SQL and run against the real rows. Proven, or measured;
-    never asserted.
+    never asserted. Gate CI with `--strict`: without it, most checks that could not
+    be measured do not fail the task.
 
 20. **`:read_from_new` is a one-way door and the compiler treats it as one.** Every
     mapping must be fully reversible, because the legacy name becomes a view over
@@ -530,7 +537,9 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
   carry rule: nothing at `:read_from_new` with a `deferred` or `legacy_only`
   column, or a column only another module maps. Two union columns never map from
   one legacy column on a `:dual_write` branch; a legacy column a `collapse` writes has no other
-  writer. See `documentation/topics/unions.md`.
+  writer. An estate reports a `:writers` problem for a legacy column two resources
+  write, and the columns of an `insert_through`'s `set:` count as the branch's writes.
+  See `documentation/topics/unions.md`.
 
 ## Derived rows, tenants and obligations
 
@@ -556,9 +565,13 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
   (the view's `__tenant_p<i>` columns), so the legacy table's own index serves it.
   The resource needs `__branch` and `__tenant_p<i>` attributes.
 - Measure what a schema can't prove with `mix ash_strangler.check --estate Estate
-  --report FILE`. Bring your own obligations from a plug-in's `obligations/1`
-  (an `AshStrangler.Estate.Obligation`: a query, its denominator and a severity).
-  An obligation that cannot run is not green. See the estates guide for the JSON.
+  --report FILE`. It includes, for each identity of a strangled resource whose keys
+  are all mapped, the legacy rows that collide under it. Bring your own obligations
+  from a plug-in's `obligations/1` (an `AshStrangler.Estate.Obligation`: a query,
+  its denominator, a severity and a `category` — `:value`, `:identity`,
+  `:reconciliation` or the default `:other`). An obligation that cannot run is not
+  green. `AshStrangler.Estate.Obligations.delta/2` compares two reports. See the
+  estates guide for the JSON.
 
 ## Facades
 
@@ -589,6 +602,15 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
   no write sets is then refused with that reason, naming the attribute and
   value, before any source action runs. Do not add a write for a value the
   source should not take through the vocabulary just to avoid the refusal.
+- A facade computes each attribute in Elixir from the source row, not in SQL. A
+  lens holding a `fragment`, an `exists(...)` or a relationship path does not
+  compile: map a calculation or aggregate of the source instead
+  (`map :x, from: :name`). The compiler does not catch every other function it
+  cannot run. Keep a facade expression to comparisons, `in`, boolean and
+  arithmetic operators, `<>`, `||`, `if`, `is_nil`, `type`, `now`, `today`,
+  `string_downcase`, `string_upcase`, `string_trim`, `string_length`, `abs`,
+  `round`, `ceil`, `floor`, `least` and `greatest`; another (`contains`, `ago`)
+  raises `AshStrangler.Eval.Unsupported` on read.
 - A facade's estate check is the same rule as rule 9, one level up: every
   attribute of the source is exposed, `hide ... because:`d, or `defer`red —
   one the facade does not name goes silently unanswered, which is the failure
@@ -600,7 +622,11 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
   count), so the source's guards see the row as it is. A write runs in one
   transaction over the source's data layer: an error after the source update
   rolls it back. `query.filter` travels whole to the source, policy filter
-  included. A filter or a sort on an attribute the caller cannot read is
+  included. What cannot be translated fails the read, never dropped: `exists`,
+  `parent`, a relationship path, a filter value that is a struct other than
+  `DateTime`, `NaiveDateTime`, `Date`, `Time`, `Decimal`, `Duration` or
+  `Ash.CiString`, and any filter or sort on a `zone:` attribute (reading it is
+  unaffected). A filter or a sort on an attribute the caller cannot read is
   refused as forbidden (`Ash.Error.Forbidden.ForbiddenField`, naming the
   facade attribute), never answered empty, and so are `Ash.read_one/2` and
   `Ash.first/3` over such a filter; a calculation loaded over one is refused
