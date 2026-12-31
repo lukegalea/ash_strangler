@@ -49,6 +49,22 @@ defmodule AshStrangler.VerifyCollapseReadsBackTest do
     assert VerifyCollapseReadsBack.verify(probe) == :ok
   end
 
+  test "has nothing to check on a read-only collapse, whose states are never written" do
+    probe =
+      define(~S/
+        collapse :status do
+          hit_policy :first
+          read_only? true
+          because "the legacy job owns this column"
+
+          state :archived, when: expr(not is_nil(deleted_at)), set: [deleted_at: nil]
+          state :active, when: :otherwise, set: [deleted_at: nil]
+        end
+      /)
+
+    assert VerifyCollapseReadsBack.verify(probe) == :ok
+  end
+
   test "refuses a state whose write fails its own guard" do
     probe =
       define(~S/

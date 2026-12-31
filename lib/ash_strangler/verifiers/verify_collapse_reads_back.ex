@@ -22,6 +22,7 @@ defmodule AshStrangler.Verifiers.VerifyCollapseReadsBack do
   What it does not check, because the row a write stores or how it reads is not fixed by the
   declaration:
 
+    * a `read_only?: true` collapse, which writes nothing;
     * a collapse with an `{:extension, _}` state, or a guard `AshStrangler.Eval` cannot run (a
       `fragment`, an `exists`, a relationship path);
     * a collapse whose guards read a column no state's `set:` writes: the read then depends on a
@@ -80,7 +81,7 @@ defmodule AshStrangler.Verifiers.VerifyCollapseReadsBack do
   defp checkable?(%Lens{entry: entry} = lens) do
     columns = Lens.collapse_columns(entry)
 
-    Eval.evaluable?(lens) and
+    lens.writes != [] and Eval.evaluable?(lens) and
       Enum.all?(lens.sources, fn {path, attribute} -> path == [] and attribute in columns end)
   end
 
