@@ -36,8 +36,9 @@ defmodule AshStrangler.Eval do
   `decode`, `negate`, `affine`, `coalesce`, `constant` and `unmapped`. Tier 2 adds
   `concat`, `collapse` over source-attribute guards, and `reference`.
   `evaluable?/1` is the boundary: a `fragment` (other than the `split_part` a
-  `concat` writes), an extension column, a join, or an `exists` is refused with
-  `AshStrangler.Eval.Unsupported`, naming the node.
+  `concat` writes), an extension column, a join, an `exists`, or a call this
+  module has no clause for is refused with `AshStrangler.Eval.Unsupported`,
+  naming the node.
 
   ## Forbidden fields
 
@@ -48,13 +49,48 @@ defmodule AshStrangler.Eval do
   from it.
   """
 
-  alias Ash.Query.{BooleanExpression, Call, Exists, Not, Ref}
+  alias Ash.Query.{BooleanExpression, Call, Exists, Not, Parent, Ref}
   alias AshStrangler.{Expr, Lens}
 
   defmodule Unsupported do
     @moduledoc "Raised for an expression outside the evaluable tiers."
     defexception [:message]
   end
+
+  # The calls `eval/2` runs. It refuses one `runs/2` is false for, and
+  # `unevaluable/1` lists it, so the two cannot disagree.
+  @no_arguments [:now, :today]
+  @one_argument [:not, :-, :is_nil, :abs, :round, :ceil, :floor] ++
+                  [:string_downcase, :string_upcase, :string_trim, :string_length]
+  @two_arguments [:==, :!=, :>, :>=, :<, :<=, :+, :-, :*, :/, :<>, :||, :and, :or] ++
+                   [:strangler_hold, :strangler_touch]
+  @any_arguments [:least, :greatest]
+
+  # The Postgres type names a value is cast to, each also as an array.
+  @text_types ["text", "varchar", "character varying"]
+  @integer_types ["integer", "int4", "bigint", "int8", "smallint"]
+  @decimal_types ["numeric", "decimal"]
+  @float_types ["double precision", "float8", "real"]
+  @postgres_types for type <-
+                        @text_types ++
+                          @integer_types ++
+                          @decimal_types ++ @float_types ++ ["citext", "boolean", "uuid"],
+                      suffix <- ["", "[]"],
+                      do: type <> suffix
+
+  defguardp runs(name, args)
+            when (name in @no_arguments and args == []) or
+                   (name in @one_argument and length(args) == 1) or
+                   (name in @two_arguments and length(args) == 2) or
+                   name in @any_arguments or
+                   (name in [:strangler_case, :strangler_v8] and length(args) == 3) or
+                   (name == :strangler_v8_part and length(args) == 4) or
+                   (name in [:if, :in] and length(args) == 2 and is_list(hd(tl(args)))) or
+                   (name == :at_zone and length(args) == 2 and is_binary(hd(tl(args)))) or
+                   (name == :type and length(args) >= 2 and
+                      (not is_binary(hd(tl(args))) or hd(tl(args)) in @postgres_types)) or
+                   (name == :fragment and length(args) == 4 and
+                      hd(args) == "split_part(?, ?, ?)")
 
   @doc """
   The value of `lens`'s attribute from `row`, a map keyed by source attribute.
@@ -114,41 +150,58 @@ defmodule AshStrangler.Eval do
   the evaluable set, in the order met, or `[]` when `evaluable?/1`.
   """
   @spec unevaluable(Lens.t()) :: [String.t()]
-  def unevaluable(%Lens{forward: forward, writes: writes, combinator: combinator}) do
+  def unevaluable(%Lens{} = lens), do: for({_kind, what} <- findings(lens), do: what)
+
+  @doc false
+  # `unevaluable/1` without the calls, for a caller that evaluates state by state and skips
+  # only the ones that reach a call this module cannot run.
+  @spec unevaluable_apart_from_calls(Lens.t()) :: [String.t()]
+  def unevaluable_apart_from_calls(%Lens{} = lens),
+    do: for({:node, what} <- findings(lens), do: what)
+
+  defp findings(%Lens{forward: forward, writes: writes, combinator: combinator}) do
     own =
       case combinator do
-        :extension -> ["an extension lens, which has no expression here"]
-        :tenant -> ["a tenant lens, which has no expression here"]
-        :opaque -> ["an expression holding a fragment"]
+        :extension -> [node: "an extension lens, which has no expression here"]
+        :tenant -> [node: "a tenant lens, which has no expression here"]
+        :opaque -> [node: "an expression holding a fragment"]
         _ -> []
       end
 
-    Enum.flat_map([forward | Enum.map(writes, &elem(&1, 1))], &unevaluable_tree/1) ++ own
+    Enum.flat_map([forward | Enum.map(writes, &elem(&1, 1))], &tree_findings/1) ++ own
   end
 
-  defp unevaluable_tree(expression) when is_map(expression) and not is_struct(expression),
-    do: Enum.flat_map(Map.values(expression), &unevaluable_tree/1)
+  defp tree_findings(expression) when is_map(expression) and not is_struct(expression),
+    do: Enum.flat_map(Map.values(expression), &tree_findings/1)
 
-  defp unevaluable_tree(expression) do
+  defp tree_findings(expression) do
     expression
     |> Expr.reduce([], fn
       %Call{name: name}, found when name in [:strangler_ext, :strangler_ext_state] ->
-        ["an extension column (#{name})" | found]
+        [{:node, "an extension column (#{name})"} | found]
 
-      %Call{name: :fragment, args: ["split_part(?, ?, ?)" | _]}, found ->
+      %Call{name: name, args: args}, found when runs(name, args) ->
         found
 
       %Call{name: :fragment, args: args}, found ->
-        ["the fragment " <> inspect(List.first(args)) | found]
+        [{:node, "the fragment " <> inspect(List.first(args))} | found]
+
+      %Call{name: name, args: args}, found ->
+        [{:call, "the call #{name}/#{length(args)}"} | found]
 
       %Exists{}, found ->
-        ["exists(...)" | found]
+        [{:node, "exists(...)"} | found]
+
+      %Parent{}, found ->
+        [{:call, "parent(...)"} | found]
+
+      # A function `expr/1` builds as itself rather than as a call, `a[:b]` for one.
+      %{__predicate__?: _, name: name, arguments: args}, found ->
+        [{:call, "the call #{name}/#{length(args)}"} | found]
 
       %Ref{relationship_path: [_ | _] = path, attribute: attribute}, found ->
-        [
-          "the reference #{inspect(Enum.join(path ++ [field_name(attribute)], "."))} crosses a join"
-          | found
-        ]
+        reference = inspect(Enum.join(path ++ [field_name(attribute)], "."))
+        [{:node, "the reference #{reference} crosses a join"} | found]
 
       _node, found ->
         found
@@ -204,6 +257,19 @@ defmodule AshStrangler.Eval do
   defp eval(%Not{expression: inner}, ctx), do: not3(eval(inner, ctx))
 
   defp eval(%Exists{}, _ctx), do: unsupported!("exists(...)")
+  defp eval(%Parent{}, _ctx), do: unsupported!("parent(...)")
+
+  defp eval(%{__predicate__?: _, name: name, arguments: args}, _ctx),
+    do: unsupported!("#{name}/#{length(args)}")
+
+  # --- calls -------------------------------------------------------------------
+
+  defp eval(%Call{name: :fragment, args: [template | _] = args}, _ctx)
+       when not runs(:fragment, args),
+       do: unsupported!("fragment(#{inspect(template)})")
+
+  defp eval(%Call{name: name, args: args}, _ctx) when not runs(name, args),
+    do: unsupported!("#{name}/#{length(args)}")
 
   # --- operators ---------------------------------------------------------------
 
@@ -329,9 +395,6 @@ defmodule AshStrangler.Eval do
     end
   end
 
-  defp eval(%Call{name: :fragment, args: [template | _]}, _ctx),
-    do: unsupported!("fragment(#{inspect(template)})")
-
   defp eval(%Call{name: :now, args: []}, ctx), do: ctx.now
   defp eval(%Call{name: :today, args: []}, ctx), do: DateTime.to_date(ctx.now)
 
@@ -350,9 +413,6 @@ defmodule AshStrangler.Eval do
             ] do
     function(name, Enum.map(args, &eval(&1, ctx)))
   end
-
-  defp eval(%Call{name: name, args: args}, _ctx),
-    do: unsupported!("#{name}/#{length(args)}")
 
   defp eval(literal, _ctx), do: literal
 
@@ -481,14 +541,13 @@ defmodule AshStrangler.Eval do
 
   defp cast(value, type) when is_binary(type) do
     case String.replace_suffix(type, "[]", "") do
-      t when t in ["text", "varchar", "character varying"] -> text(value)
+      t when t in @text_types -> text(value)
       "citext" -> Ash.CiString.new(text(value))
-      t when t in ["integer", "int4", "bigint", "int8", "smallint"] -> to_integer(value)
-      t when t in ["numeric", "decimal"] -> decimal(value)
-      t when t in ["double precision", "float8", "real"] -> to_float(value)
+      t when t in @integer_types -> to_integer(value)
+      t when t in @decimal_types -> decimal(value)
+      t when t in @float_types -> to_float(value)
       "boolean" -> value
       "uuid" -> text(value)
-      _other -> unsupported!("a cast to #{inspect(type)}")
     end
   end
 

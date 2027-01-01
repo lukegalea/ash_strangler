@@ -107,6 +107,31 @@ defmodule AshStrangler.VerifyCollapseReadsBackTest do
     assert Exception.message(error) =~ "reads back as :archived"
   end
 
+  test "still judges the states decided before a call the BEAM cannot run" do
+    probe =
+      define(
+        ~S|
+        attribute :status, :atom do
+          public? true
+          constraints one_of: [:archived, :hidden, :odd, :active]
+        end
+      |,
+        ~S/
+        collapse :status do
+          hit_policy :first
+
+          state :archived, when: expr(not is_nil(deleted_at)), set: [deleted_at: expr(now())]
+          state :hidden, when: expr(not is_nil(deleted_at)), set: [deleted_at: expr(now())]
+          state :odd, when: expr(contains(deleted_at, "x")), set: [deleted_at: nil]
+          state :active, when: :otherwise, set: [deleted_at: nil]
+        end
+      /
+      )
+
+    assert {:error, error} = VerifyCollapseReadsBack.verify(probe)
+    assert Exception.message(error) =~ "state :hidden stores"
+  end
+
   test "does not judge a state whose guard reads a column no state writes" do
     probe =
       define(~S/

@@ -607,12 +607,13 @@ the owned table, key indexes, view and `INSTEAD OF` triggers.
 - A facade computes each attribute in Elixir from the source row, not in SQL. A
   lens holding a `fragment`, an `exists(...)` or a relationship path does not
   compile: map a calculation or aggregate of the source instead
-  (`map :x, from: :name`). The compiler does not catch every other function it
-  cannot run. Keep a facade expression to comparisons, `in`, boolean and
-  arithmetic operators, `<>`, `||`, `if`, `is_nil`, `type`, `now`, `today`,
-  `string_downcase`, `string_upcase`, `string_trim`, `string_length`, `abs`,
-  `round`, `ceil`, `floor`, `least` and `greatest`; another (`contains`, `ago`)
-  raises `AshStrangler.Eval.Unsupported` on read.
+  (`map :x, from: :name`). Nor does one holding any other call
+  `AshStrangler.Eval` cannot run. Keep a facade expression to comparisons, `in`
+  over a list, boolean and arithmetic operators, `<>`, `||`, `if`, `is_nil`,
+  `type`, `now`, `today`, `string_downcase`, `string_upcase`, `string_trim`,
+  `string_length`, `abs`, `round`, `ceil`, `floor`, `least` and `greatest`, each
+  of the string and rounding functions with its one argument; another
+  (`contains`, `ago`, `round(x, 2)`) is refused.
 - A facade's estate check is the same rule as rule 9, one level up: every
   attribute of the source is exposed, `hide ... because:`d, or `defer`red —
   one the facade does not name goes silently unanswered, which is the failure

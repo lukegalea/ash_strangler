@@ -21,6 +21,13 @@ Requires Elixir 1.20 or later.
 
 ### Fixed
 
+- `AshStrangler.Eval.evaluable?/1` and `unevaluable/1` answer for every call the
+  evaluator cannot run: a function it has no clause for (`contains`, `ago`), one with an
+  argument it does not take (`round(x, 2)`, `string_trim/2`), `in` over a `MapSet`, a cast
+  to a Postgres type it does not know, `parent/1` and `a[:b]`. **A facade holding one no
+  longer compiles**: it compiled, and reading such an attribute raised or returned part of
+  the expression itself.
+
 - A `read_only?: true` `collapse` no longer crashes `VerifyCollapseReadsBack` at compile
   time with a `MatchError`. It writes nothing, so there is nothing to read back.
 
