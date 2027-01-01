@@ -831,6 +831,10 @@ state's `set:` writes; `representation:` and `derived:` states; and a facade's o
 a union branch's collapse, which have their own write path. On an update, a
 column a state leaves out of `set:` is held, which is not judged either.
 
+A guard that calls a function the BEAM cannot run (`contains`) does not take the
+whole collapse out: it leaves out only the states whose evaluation reaches that
+guard, and the others are judged.
+
 ---
 
 ## Upserts on a trigger-backed mapping
