@@ -172,6 +172,17 @@ defmodule AshStrangler.Facade.VerifiersTest do
       assert message =~ "exists(...)"
     end
 
+    test "a function the evaluator has no clause for is refused, naming it" do
+      body =
+        evaluable_body(
+          ~S|map :title, from: expr(if(contains(name, "a"), do: name, else: "")), read_only?: true, because: "probe"|
+        )
+
+      message = assert_rejected_by(AshStrangler.Facade.Verifiers.VerifyEvaluable, body)
+      assert message =~ ":title"
+      assert message =~ "the call contains/2"
+    end
+
     test "a rename and a decode compile" do
       verify_compiles(evaluable_body("map :title, from: :name"))
     end

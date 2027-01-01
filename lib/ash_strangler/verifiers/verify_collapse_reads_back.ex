@@ -24,7 +24,8 @@ defmodule AshStrangler.Verifiers.VerifyCollapseReadsBack do
 
     * a `read_only?: true` collapse, which writes nothing;
     * a collapse with an `{:extension, _}` state, or a guard `AshStrangler.Eval` cannot run (a
-      `fragment`, an `exists`, a relationship path);
+      `fragment`, an `exists`, a relationship path). A guard calling a function it cannot run
+      (`contains`) leaves out only the states whose evaluation reaches that guard;
     * a collapse whose guards read a column no state's `set:` writes: the read then depends on a
       row the write did not choose;
     * a held column on an update. A state that leaves a column out of `set:` holds the stored
@@ -81,7 +82,7 @@ defmodule AshStrangler.Verifiers.VerifyCollapseReadsBack do
   defp checkable?(%Lens{entry: entry} = lens) do
     columns = Lens.collapse_columns(entry)
 
-    lens.writes != [] and Eval.evaluable?(lens) and
+    lens.writes != [] and Eval.unevaluable_apart_from_calls(lens) == [] and
       Enum.all?(lens.sources, fn {path, attribute} -> path == [] and attribute in columns end)
   end
 
