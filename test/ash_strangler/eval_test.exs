@@ -245,6 +245,64 @@ defmodule AshStrangler.EvalTest do
       end
     end
 
+    defp title_lens(from) do
+      Lens.over(Source, Facade, [
+        %AshStrangler.Map{attribute: :title, from: from, read_only?: true, because: "probe"}
+      ])[:title]
+    end
+
+    test "a call the evaluator cannot run is outside the evaluable set, wherever it sits" do
+      for {from, what} <- [
+            {expr(contains(name, "a")), "the call contains/2"},
+            {expr(no_such_function(name)), "the call no_such_function/1"},
+            {expr(if(contains(name, "a"), do: "x", else: "y")), "the call contains/2"},
+            {expr(if(is_nil(name), do: "x", else: no_such_function(name))),
+             "the call no_such_function/1"},
+            {expr(name <> string_trim(name, "a")), "the call string_trim/2"},
+            {expr(string_downcase(no_such_function(name))), "the call no_such_function/1"},
+            {expr(round(minutes, 2)), "the call round/2"},
+            {expr(name in ^MapSet.new(["a"])), "the call in/2"},
+            {expr(type(name, "jsonb")), "the call type/2"},
+            {expr(parent(name)), "parent(...)"},
+            {expr(name[:key]), "the call get_path/2"}
+          ] do
+        lens = title_lens(from)
+
+        refute Eval.evaluable?(lens), "#{inspect(from)} is taken as evaluable"
+        assert what in Eval.unevaluable(lens)
+
+        assert_raise Eval.Unsupported, fn ->
+          Eval.forward(lens, %{name: "abc", minutes: 1})
+        end
+      end
+    end
+
+    test "every call the usage rules list is evaluated" do
+      row = %{name: "Ab", minutes: -3, flag: true}
+
+      for from <- [
+            expr(name == "Ab" and minutes != 1),
+            expr(minutes > 0 or minutes >= 0 or minutes < 0 or minutes <= 0),
+            expr(not flag),
+            expr(-minutes + minutes * 2 - minutes / 1),
+            expr(name <> "c" || "d"),
+            expr(if(is_nil(name), do: "x", else: "y")),
+            expr(name in ["Ab"]),
+            expr(type(name, :ci_string)),
+            expr(now()),
+            expr(today()),
+            expr(string_downcase(name) <> string_upcase(name) <> string_trim(name)),
+            expr(string_length(name)),
+            expr(abs(minutes) + round(minutes) + ceil(minutes) + floor(minutes)),
+            expr(least(minutes, 0) + greatest(minutes, 0))
+          ] do
+        lens = title_lens(from)
+
+        assert Eval.evaluable?(lens), "#{inspect(from)}: #{inspect(Eval.unevaluable(lens))}"
+        refute match?(%Ash.Query.Call{}, Eval.forward(lens, row))
+      end
+    end
+
     test "three-valued logic: a NULL guard takes the ELSE, and NULL == NULL is not true" do
       lens = lenses()[:lifecycle]
       assert Eval.forward(lens, %{status: :open, flag: false}) == :open
