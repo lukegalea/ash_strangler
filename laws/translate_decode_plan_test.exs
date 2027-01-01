@@ -259,7 +259,7 @@ defmodule AshStrangler.Laws.TranslateDecodePlanTest do
     cutoff Elixir.Ash.Resource.Info
     cutoff Elixir.Spark
 
-    postlude(["postlude_translate_decode_plan"])
+    postlude(["postlude_lens_common", "postlude_scalar", "postlude_translate_decode_plan"])
 
     law(decode_plan_encodes(t, m, ms),
       requires: table?(t) and mod?(m) and mods?(ms),
