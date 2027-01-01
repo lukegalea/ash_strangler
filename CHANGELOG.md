@@ -33,6 +33,11 @@ Requires Elixir 1.20 or later.
 
 ### Documentation
 
+- The guide of refusals (`what-it-refuses.md`) has a section for
+  `VerifyCollapseReadsBack`, which also says that a guard calling a function the
+  evaluator cannot run (`contains`) leaves out only the states whose evaluation reaches
+  it. A test holds that the guide names every verifier in `lib/ash_strangler/verifiers`;
+  it does not cover the facade verifiers, and the guide does not name all of those.
 - `usage-rules.md` matches the code again: a `collapse` state must read back as
   itself, a partial `set:` is held rather than refused, what a facade cannot
   compute, filter or sort, the estate's identity obligations, categories and
