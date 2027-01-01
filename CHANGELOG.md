@@ -26,6 +26,8 @@ Requires Elixir 1.20 or later.
 
 ### Documentation
 
+- The guide of refusals (`what-it-refuses.md`) has a section for
+  `VerifyCollapseReadsBack`, and a test holds that it names every verifier.
 - `usage-rules.md` matches the code again: a `collapse` state must read back as
   itself, a partial `set:` is held rather than refused, what a facade cannot
   compute, filter or sort, the estate's identity obligations, categories and

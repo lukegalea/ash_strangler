@@ -21,7 +21,7 @@ compiling the broken mapping and reading what came out.
 
 ## Two layers, and one rule about the boundary
 
-There are **thirty-two verifiers** and, behind one of them, **ten proof obligations**.
+There are **thirty-three verifiers** and, behind one of them, **ten proof obligations**.
 The split is not arbitrary. A verifier answers a question about the *declaration* —
 is this attribute accounted for, does this identity exist, is this reference a real
 column. An obligation answers a question about the *values*: is there a legacy
@@ -792,6 +792,44 @@ empty one on the way back, so a row whose `last_name` was NULL round-trips to
 If the count is not zero, the honest mapping is read-only. That is what
 `full_name` is in this package's own fixtures: `'de la Cruz'` splits wrong and no
 separator fixes it.
+
+---
+
+## A collapse state that reads back as another
+
+**`VerifyCollapseReadsBack`**
+
+Writing a `collapse` state stores its `set:`; reading those columns takes the
+first `when:` guard that holds. Nothing makes the two agree, so a write of one
+state can be read as another:
+
+```elixir
+collapse :status do
+  hit_policy :first
+
+  # writes deleted_at = NULL, which the state's own guard rejects
+  state :archived, when: expr(not is_nil(deleted_at)), set: [deleted_at: nil]
+  state :active, when: :otherwise, set: [deleted_at: nil]
+end
+```
+
+```
+collapse :status: state :archived stores [deleted_at: nil], which reads back as
+:active -- a write of :archived would be read as :active. Make its `set:`
+satisfy its own `when:` guard and fail the guard of every state above it
+```
+
+Each state's write is run through `AshStrangler.Eval` and the row it stores is
+read through the same mapping. It runs after the obligations, so a state an
+earlier guard masks entirely is reported as a masked rule first.
+
+Some collapses are not judged, because the row a write stores or how it reads is
+not fixed by the declaration: a `read_only?: true` collapse, which writes
+nothing; one with an `{:extension, _}` state or a guard the BEAM cannot run (a
+`fragment`, an `exists`, a relationship path); one whose guards read a column no
+state's `set:` writes; `representation:` and `derived:` states; and a facade's or
+a union branch's collapse, which have their own write path. On an update, a
+column a state leaves out of `set:` is held, which is not judged either.
 
 ---
 
